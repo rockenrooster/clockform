@@ -36,7 +36,7 @@ awakening), timer (a visual of time running out, with a finale) and stopwatch (l
 
 ## Install
 
-On an Android 12 (or later) phone, download **`clockform.apk`** from the
+On an Android 11 (or later) phone, download **`clockform.apk`** from the
 [latest release](https://github.com/rockenrooster/clockform/releases/latest)
 (direct link: <https://github.com/rockenrooster/clockform/releases/latest/download/clockform.apk>) and open it;
 Android asks once to allow installs from the browser. Each release lists its signing certificate's SHA-256 and a

@@ -22,6 +22,7 @@ internal class TextRun(capacity: Int) {
         private set
 
     fun clear() { len = 0 }
+    fun str(): String = String(chars, 0, len)
     fun add(c: Char) { if (len < chars.size) chars[len++] = c }
     fun add2(n: Int) { add('0' + (n / 10) % 10); add('0' + n % 10) }
     fun addInt(n: Long) { if (n >= 10L) addInt(n / 10L); add('0' + (n % 10L).toInt()) }
@@ -511,6 +512,17 @@ internal class HeroText {
     }
 
     // ---- composition ------------------------------------------------------------------------------------------------
+
+    private val flat = ModeText()
+
+    /**
+     * For [FlatSceneView] (no OpenGL ES 3): the same words the engine would show for mode [m], as plain strings in
+     * [out]: 0 main numerals, 1 small (seconds / hundredths), 2 secondary line, 3 AM/PM tag. Allocates; not for the GL loop.
+     */
+    internal fun plain(m: Int, s: SceneInputs, out: Array<String>) {
+        compose(m, flat, s)
+        out[0] = flat.main.str(); out[1] = flat.small.str(); out[2] = flat.sec.str(); out[3] = flat.tag.str()
+    }
 
     private fun compose(m: Int, mt: ModeText, s: SceneInputs) {
         mt.main.clear(); mt.small.clear(); mt.sec.clear(); mt.tag.clear()

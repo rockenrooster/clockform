@@ -44,13 +44,23 @@ object Haptics {
 
     private fun setup(context: Context) {
         try {
-            val vm = context.getSystemService(VibratorManager::class.java)
-            val v = vm?.defaultVibrator
+            val v = if (Build.VERSION.SDK_INT >= 31) {
+                context.getSystemService(VibratorManager::class.java)?.defaultVibrator
+            } else {
+                @Suppress("DEPRECATION")
+                context.getSystemService(Vibrator::class.java)
+            }
             if (v == null || !v.hasVibrator()) return
-            val ids = intArrayOf(
+            // THUD, SPIN and LOW_TICK are Android 12 primitives: Android 11 rejects them, so never ask for them there
+            // (they stay unsupported and resolve() maps them to the closest Android 11 primitive).
+            @Suppress("WrongConstant", "InlinedApi")
+            val ids = if (Build.VERSION.SDK_INT >= 31) intArrayOf(
                 Composition.PRIMITIVE_CLICK, Composition.PRIMITIVE_THUD, Composition.PRIMITIVE_SPIN,
                 Composition.PRIMITIVE_QUICK_RISE, Composition.PRIMITIVE_SLOW_RISE, Composition.PRIMITIVE_QUICK_FALL,
                 Composition.PRIMITIVE_TICK, Composition.PRIMITIVE_LOW_TICK,
+            ) else intArrayOf(
+                Composition.PRIMITIVE_CLICK, Composition.PRIMITIVE_QUICK_RISE, Composition.PRIMITIVE_SLOW_RISE,
+                Composition.PRIMITIVE_QUICK_FALL, Composition.PRIMITIVE_TICK,
             )
             val ok = try { v.arePrimitivesSupported(*ids) } catch (_: Throwable) { BooleanArray(ids.size) }
             val sup = BooleanArray(9)

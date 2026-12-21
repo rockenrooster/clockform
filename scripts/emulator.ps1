@@ -1,11 +1,11 @@
 # Starts the test emulator headless (no window, no audio) and waits for boot; -Stop shuts it down.
-#   scripts\emulator.ps1 [-Stop] [-Window]
-param([switch]$Stop, [switch]$Window)
+#   scripts\emulator.ps1 [-Stop] [-Window] [-Avd ClockForm_API30]   (API30 = Android 11, the oldest supported)
+param([switch]$Stop, [switch]$Window, [string]$Avd)
 . "$PSScriptRoot\env.ps1"
 function Get-CfEmulatorSerial { $(foreach ($l in @(& $CF_ADB devices)) { if ($l -match '^(emulator-\d+)\s+device') { $Matches[1]; break } }) }
 if ($Stop) { $s = Get-CfEmulatorSerial; if ($s) { & $CF_ADB -s $s emu kill | Out-Null; "stopped $s" }; return }
 if (-not (Get-CfEmulatorSerial)) {
-    $emuArgs = @('-avd', $CF_AVD, '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-gpu', 'host')
+    $emuArgs = @('-avd', $(if ($Avd) { $Avd } else { $CF_AVD }), '-no-audio', '-no-boot-anim', '-no-snapshot-save', '-gpu', 'host')
     if (-not $Window) { $emuArgs += '-no-window' }
     Start-Process -FilePath $CF_EMU -ArgumentList $emuArgs -WindowStyle Hidden | Out-Null
 }

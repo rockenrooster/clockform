@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.KeyEvent
+import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -30,7 +31,7 @@ import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.SceneBus
 import dev.clockform.clock.core.SceneEvent
 import dev.clockform.clock.core.SettingsStore
-import dev.clockform.clock.render.ClockSurfaceView
+import dev.clockform.clock.render.SceneViews
 import dev.clockform.clock.render.DisplayRate
 import dev.clockform.clock.theme.Themes
 import kotlinx.coroutines.delay
@@ -56,7 +57,7 @@ class RingActivity : ComponentActivity() {
     /** What the user chose, kept while the scene's burst plays out before finishing. */
     private data class Exit(val action: RingAction, val token: Long)
 
-    private var surface: ClockSurfaceView? = null
+    private var surface: View? = null
     private var exit by mutableStateOf<Exit?>(null)
     private var savedMode: Mode = Mode.CLOCK
     private var savedInsetTop = 0f
@@ -103,7 +104,7 @@ class RingActivity : ComponentActivity() {
         // Decisions are made with the gesture (or volume keys / notification), never by backing out.
         onBackPressedDispatcher.addCallback(this) { }
 
-        val view = ClockSurfaceView(this)
+        val view = SceneViews.create(this)
         surface = view
         setContent { RingScreen(view) }
     }
@@ -129,11 +130,11 @@ class RingActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         hideSystemBars()
-        surface?.onResume()
+        SceneViews.resume(surface)
     }
 
     override fun onPause() {
-        surface?.onPause()
+        SceneViews.pause(surface)
         super.onPause()
     }
 
@@ -163,7 +164,7 @@ class RingActivity : ComponentActivity() {
     }
 
     @Composable
-    private fun RingScreen(view: ClockSurfaceView) {
+    private fun RingScreen(view: View) {
         val session by RingState.session.collectAsState()
         // The session on stage: stays after it ends so the overlay can fade out over the burst.
         var shown by remember { mutableStateOf(RingState.session.value) }

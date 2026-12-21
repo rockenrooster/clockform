@@ -5,7 +5,7 @@ procedural sound, synchronized haptics. Form over function, but alarms and timer
 the system clock app**, whatever the renderer is doing.
 
 Kotlin, Jetpack Compose (foundation only — **no Material, no stock components**), OpenGL ES 3.0, AudioTrack.
-minSdk 31, targetSdk 36, compileSdk 37. Package `dev.clockform.clock` (debug: `dev.clockform.clock.debug`).
+minSdk 30 (Android 11; API 31+ calls are guarded), targetSdk 36, compileSdk 37. Package `dev.clockform.clock` (debug: `dev.clockform.clock.debug`).
 No third-party libraries beyond what `gradle/libs.versions.toml` lists. No downloaded assets: fonts are system fonts,
 all sound is synthesised at runtime, all imagery is shaders.
 
@@ -42,7 +42,9 @@ If a contract needs to change, don't edit the shared file: say so in your final 
 ## Public APIs (exact names — other packages call these)
 
 ### Engine — `dev.clockform.clock.render`
-- `class ClockSurfaceView(context: Context) : GLSurfaceView` — the whole scene. Hosts call `onResume()`/`onPause()`.
+- `class ClockSurfaceView(context: Context) : GLSurfaceView` — the whole scene. Hosts make it with `SceneViews.create()`
+  and call `SceneViews.resume()`/`pause()`: without OpenGL ES 3 they get `FlatSceneView` instead (Canvas: the theme
+  palette and the same hero text via `HeroText.plain`, every control working).
   It does not consume touches (the Compose overlay forwards them as `SceneEvent.Touch`). Reads `SceneBus` each frame.
 - `object DisplayRate { fun apply(activity: Activity) }` — picks the display's highest refresh mode (honouring
   `SceneBus.fpsCap`); call in `onCreate` and again when the fps setting changes.

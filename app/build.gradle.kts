@@ -19,7 +19,7 @@ android {
 
     defaultConfig {
         applicationId = "dev.clockform.clock"
-        minSdk = 31
+        minSdk = 30
         targetSdk = 36
         versionCode = if (buildNumber > 0) buildNumber else 1
         versionName = "1.0.0"

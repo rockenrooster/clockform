@@ -2,6 +2,7 @@ package dev.clockform.clock
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.View
 import android.provider.AlarmClock
 import android.view.WindowInsets
 import android.view.WindowInsetsController
@@ -12,19 +13,19 @@ import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.Quality
 import dev.clockform.clock.core.SettingsStore
 import dev.clockform.clock.core.ThemeId
-import dev.clockform.clock.render.ClockSurfaceView
+import dev.clockform.clock.render.SceneViews
 import dev.clockform.clock.render.DisplayRate
 import dev.clockform.clock.ui.Conductor
 import dev.clockform.clock.ui.Stage
 import dev.clockform.clock.ui.StageState
 
 /**
- * Hosts the GL scene ([ClockSurfaceView]) under the Compose interaction layer, edge to edge with the status bar
+ * Hosts the GL scene ([dev.clockform.clock.render.ClockSurfaceView], or the flat scene without OpenGL ES 3) under the Compose interaction layer, edge to edge with the status bar
  * hidden (swipe to reveal). Debug/test extras: `--es theme <ThemeId> --es mode <Mode> --es quality <Quality>
  * --ez panel true`; SHOW_ALARMS / SHOW_TIMERS switch mode.
  */
 class MainActivity : ComponentActivity() {
-    private lateinit var surface: ClockSurfaceView
+    private lateinit var surface: View
     private lateinit var stage: StageState
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -40,7 +41,7 @@ class MainActivity : ComponentActivity() {
         stage = StageState(modeFrom(intent) ?: Mode.CLOCK)
         if (intent?.getBooleanExtra(EXTRA_PANEL, false) == true) stage.openSettings()
 
-        surface = ClockSurfaceView(this)
+        surface = SceneViews.create(this)
         setContent {
             Stage(stage, surface, onFpsCapChanged = { DisplayRate.apply(this) })
         }
@@ -62,11 +63,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
-        surface.onResume()
+        SceneViews.resume(surface)
     }
 
     override fun onPause() {
-        surface.onPause()
+        SceneViews.pause(surface)
         super.onPause()
     }
 

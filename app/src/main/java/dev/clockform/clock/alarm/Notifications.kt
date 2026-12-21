@@ -124,7 +124,7 @@ object Notifications {
             .setShowWhen(false)
             .setLocalOnly(true)
             .setContentIntent(fullScreen)
-            .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
+        if (Build.VERSION.SDK_INT >= 31) b.setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
         if (notice == RingNotice.FULL_SCREEN) b.setFullScreenIntent(fullScreen, true)
         if (notice == RingNotice.QUIET) b.setOnlyAlertOnce(true)
         val ids = if (isTimer) s.timerIds.toIntArray() else s.alarms.map { it.id }.toIntArray()

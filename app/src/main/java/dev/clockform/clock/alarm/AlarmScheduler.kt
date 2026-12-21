@@ -5,6 +5,7 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
+import android.os.Build
 import android.util.Log
 import dev.clockform.clock.core.Mode
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -52,8 +53,9 @@ object AlarmScheduler {
     /** False while exact alarms are not permitted (31/32 with SCHEDULE_EXACT_ALARM revoked): alarms may ring late. */
     val exactAvailable: StateFlow<Boolean> = _exactAvailable.asStateFlow()
 
+    /** Always true before Android 12, where exact alarms need no permission. */
     fun canScheduleExact(context: Context): Boolean =
-        context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+        Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
 
     internal fun scheduleAlarm(context: Context, atMs: Long) {
         setClock(context, atMs, fireIntent(context, AlarmReceiver.ACTION_FIRE_ALARM, REQ_ALARM_FIRE), showIntent(context, Mode.ALARM))
@@ -89,7 +91,7 @@ object AlarmScheduler {
 
     private fun setClock(context: Context, atMs: Long, operation: PendingIntent, show: PendingIntent) {
         val am = context.getSystemService(AlarmManager::class.java)
-        if (am.canScheduleExactAlarms()) {
+        if (canScheduleExact(context)) {
             try {
                 am.setAlarmClock(AlarmManager.AlarmClockInfo(atMs, show), operation)
                 _exactAvailable.value = true

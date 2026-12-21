@@ -8,6 +8,9 @@ Architecture, contracts and package ownership: `docs/ARCHITECTURE.md`. Shader un
 - Build: `scripts\build.ps1 [-Config debug|staging|release]` (4 workers max). Judge smoothness on `staging`, never debug.
 - Shaders offline: `scripts\check-shaders.ps1 [-Theme nebula]` (glslangValidator from C:\VulkanSDK, all 4 QUALITY levels).
 - Emulator: `scripts\emulator.ps1` (headless AVD `ClockForm_API35`, no audio) / `scripts\emulator.ps1 -Stop` when done.
+  `-Avd ClockForm_API30` is Android 11, the minimum (minSdk 30: guard every API 31+ call; lint's NewApi lists them).
+  On this host its image offers only OpenGL ES 2, which tests the flat no-GL scene; for the GL engine put
+  `GLESDynamicVersion = on` in `%USERPROFILE%\.android\advancedFeatures.ini` while testing, then remove it.
 - Screenshot: `scripts\shot.ps1 -Theme NEBULA -Mode TIMER -Name nebula-timer` → `captures\`.
 - Frame pacing: `scripts\pacing.ps1 [-Serial <adb serial>] -Theme NEBULA -Mode CLOCK` (SurfaceFlinger present times). The emulator can be set to 120 Hz (`hw.lcd.vsync=120` in the AVD config) but cannot present a steady 120 Hz: judge 90/120 Hz pacing on a phone.
 - Intent extras: `--es theme <ThemeId> --es mode <Mode> --es quality <Quality> --ez panel true`.
