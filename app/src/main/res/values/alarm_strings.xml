@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Notification channels -->
+    <string name="channel_ringing">Ringing alarms and timers</string>
+    <string name="channel_ringing_desc">Shown while an alarm or timer rings. ClockForm plays its own sound on the alarm volume.</string>
+    <string name="channel_timer">Running timer</string>
+    <string name="channel_stopwatch">Stopwatch</string>
+    <string name="channel_upcoming">Snoozed alarms</string>
+    <string name="channel_missed">Missed alarms and timers</string>
+
+    <!-- Titles -->
+    <string name="alarm_title">Alarm</string>
+    <string name="timer_title">Timer</string>
+    <string name="timer_done">Time\'s up</string>
+    <string name="stopwatch_title">Stopwatch</string>
+    <string name="missed_alarm_title">Missed alarm</string>
+    <string name="missed_timer_title">Timer finished</string>
+    <string name="snoozed_title">Snoozed · %1$s</string>
+    <string name="snoozed_until">Rings again at %1$s</string>
+
+    <!-- Status lines -->
+    <string name="timer_running">%1$s timer</string>
+    <string name="timer_paused">Paused · %1$s left</string>
+    <string name="stopwatch_paused">Paused at %1$s</string>
+    <string name="stopwatch_laps">%1$d laps</string>
+
+    <!-- Actions -->
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_dismiss_now">Dismiss now</string>
+    <string name="action_snooze">Snooze</string>
+    <string name="action_stop">Stop</string>
+    <string name="action_add_minute">+1 min</string>
+    <string name="action_pause">Pause</string>
+    <string name="action_resume">Resume</string>
+    <string name="action_reset">Reset</string>
+    <string name="action_lap">Lap</string>
+
+    <!-- Ring screen -->
+    <string name="ring_snooze_label">Snooze %1$d min</string>
+    <string name="ring_hint_alarm">Slide right or hold to dismiss · left to snooze</string>
+    <string name="ring_hint_timer">Slide right or hold to stop · left for +1 min</string>
+    <string name="ring_caption_snoozed_once">Snoozed once</string>
+    <string name="ring_caption_snoozed">Snoozed %1$d times</string>
+</resources>

@@ -1,0 +1,550 @@
+package dev.clockform.clock.alarm
+
+import android.app.Notification
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.media.Ringtone
+import android.media.RingtoneManager
+import android.media.ToneGenerator
+import android.os.Handler
+import android.os.IBinder
+import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
+import dev.clockform.clock.R
+import dev.clockform.clock.audio.AlarmVoice
+import dev.clockform.clock.core.AlarmTone
+import dev.clockform.clock.core.SceneBus
+import dev.clockform.clock.core.SettingsStore
+import dev.clockform.clock.core.ThemeId
+import dev.clockform.clock.haptics.Haptics
+import java.time.ZoneId
+
+/**
+ * The ringing engine. Started by [AlarmReceiver] with startForegroundService the moment an alarm or the timer
+ * fires (setAlarmClock grants the background FGS-start exemption), it goes foreground (mediaPlayback) with the
+ * full-screen-intent notification, holds a partial wake lock, plays [AlarmVoice] on the alarm stream, pulses
+ * vibration, and keeps ringing whether or not [RingActivity] ever appears. Dismiss / snooze come from the
+ * activity or the notification. Alarms auto-silence after 10 minutes (reported missed), the timer after 5.
+ *
+ * Overlaps: alarms firing within a minute of the current alarm join it; an alarm pre-empts a ringing timer;
+ * anything else queues and rings when the current one ends (unless it has gone stale, then it is reported missed).
+ * During a phone call the voice waits and a quiet in-call cue plays instead.
+ *
+ * Every method runs on the main thread.
+ */
+class RingService : Service() {
+
+    companion object {
+        const val ACTION_RING = "dev.clockform.clock.alarm.action.RING"
+        const val EXTRA_KIND = "dev.clockform.clock.alarm.extra.KIND"
+        const val EXTRA_IDS = "dev.clockform.clock.alarm.extra.IDS"
+        const val EXTRA_SNOOZED = "dev.clockform.clock.alarm.extra.SNOOZED"
+        const val EXTRA_TOKEN = "dev.clockform.clock.alarm.extra.TOKEN"
+        const val EXTRA_FIRED_AT = "dev.clockform.clock.alarm.extra.FIRED_AT"
+
+        const val SNOOZE_MINUTES = 9
+        const val ALARM_SILENCE_MS = 10 * 60_000L
+        const val TIMER_SILENCE_MS = 5 * 60_000L
+        private const val MERGE_WINDOW_MS = 60_000L
+        private const val TICK_MS = 100L
+        private const val TIMER_RAMP_SECONDS = 3
+        /** SceneBus.ringing is 0 only when nothing rings. */
+        private const val MIN_RINGING = 0.002f
+
+        /** The running service (main thread), null when not ringing. */
+        @Volatile internal var instance: RingService? = null
+            private set
+
+        internal fun ringAlarms(context: Context, ids: IntArray, snoozed: Boolean) =
+            launch(context, ringIntent(context, RingKind.ALARM, ids, snoozed))
+
+        internal fun ringTimer(context: Context) =
+            launch(context, ringIntent(context, RingKind.TIMER, IntArray(0), false))
+
+        /** The timer was handled elsewhere (reset, restarted, +1 min): silence its ring without side effects. */
+        internal fun endTimerQuietly() {
+            instance?.endTimerQuietlyInternal()
+        }
+
+        private fun ringIntent(context: Context, kind: RingKind, ids: IntArray, snoozed: Boolean): Intent =
+            Intent(context, RingService::class.java)
+                .setAction(ACTION_RING)
+                .putExtra(EXTRA_KIND, kind.name)
+                .putExtra(EXTRA_IDS, ids)
+                .putExtra(EXTRA_SNOOZED, snoozed)
+                .putExtra(EXTRA_TOKEN, SystemClock.elapsedRealtimeNanos())
+                .putExtra(EXTRA_FIRED_AT, System.currentTimeMillis())
+
+        private fun launch(context: Context, intent: Intent) {
+            val svc = instance
+            if (svc != null) {
+                svc.handleRing(intent)
+                return
+            }
+            try {
+                context.startForegroundService(intent)
+            } catch (e: Exception) {
+                // e.g. ForegroundServiceStartNotAllowedException when the alarm was delivered inexactly.
+                Log.e(TAG, "ring service could not start; posting the full-screen notification instead", e)
+                val session = buildSession(context, intent) ?: return
+                Notifications.postRingFallback(context, session, intent)
+            }
+        }
+
+        /** Builds the session an [ACTION_RING] intent describes, or null if nothing is left to ring. */
+        internal fun buildSession(context: Context, intent: Intent): RingSession? {
+            val kind = RingKind.entries.firstOrNull { it.name == intent.getStringExtra(EXTRA_KIND) } ?: return null
+            val token = intent.getLongExtra(EXTRA_TOKEN, 0L)
+            val firedAt = intent.getLongExtra(EXTRA_FIRED_AT, System.currentTimeMillis())
+            // Map the fire's wall time onto elapsedRealtime (robust when the session is built later, e.g. fallback).
+            val firedElapsed = SystemClock.elapsedRealtime() - (System.currentTimeMillis() - firedAt).coerceAtLeast(0L)
+            val appTheme = SettingsStore.value.theme
+            return when (kind) {
+                RingKind.ALARM -> {
+                    val ids = intent.getIntArrayExtra(EXTRA_IDS) ?: return null
+                    val alarms = ids.toList().mapNotNull { AlarmRepository.get(it) }
+                    if (alarms.isEmpty()) return null
+                    val first = alarms.first()
+                    val snoozed = intent.getBooleanExtra(EXTRA_SNOOZED, false)
+                    val minute = if (snoozed) AlarmMath.minuteOfDay(firedAt, ZoneId.systemDefault()) else first.hour * 60 + first.minute
+                    if (!snoozed) alarms.forEach { snoozeCounts.remove(it.id) }
+                    val snoozes = if (snoozed) (snoozeCounts[first.id] ?: 1).coerceAtLeast(1) else 0
+                    RingSession(
+                        token = token,
+                        kind = kind,
+                        alarms = alarms,
+                        title = alarmTitle(context, alarms.map { it.label }),
+                        subtitle = TimeText.clock(context, minute / 60, minute % 60),
+                        minuteOfDay = minute,
+                        tone = first.tone,
+                        rampSeconds = first.rampSeconds,
+                        vibrate = alarms.any { it.vibrate },
+                        theme = first.theme ?: appTheme,
+                        firedElapsed = firedElapsed,
+                        snoozes = snoozes,
+                    )
+                }
+                RingKind.TIMER -> RingSession(
+                    token = token,
+                    kind = kind,
+                    alarms = emptyList(),
+                    title = context.getString(R.string.timer_done),
+                    subtitle = context.getString(R.string.timer_running, TimeText.duration(TimerController.state.value.durationMs)),
+                    minuteOfDay = -1,
+                    tone = timerTone(appTheme),
+                    rampSeconds = TIMER_RAMP_SECONDS,
+                    vibrate = true,
+                    theme = appTheme,
+                    firedElapsed = firedElapsed,
+                )
+            }
+        }
+
+        /** Snoozes so far per alarm id, for the ring screen's caption (in memory; "snoozed" if the process died). */
+        private val snoozeCounts = HashMap<Int, Int>()
+
+        private fun alarmTitle(context: Context, labels: List<String>): String {
+            val named = labels.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+            return if (named.isEmpty()) context.getString(R.string.alarm_title) else named.joinToString(" · ")
+        }
+
+        /** The timer speaks in the current world's voice; the horological chime by default. */
+        private fun timerTone(theme: ThemeId): AlarmTone = when (theme) {
+            ThemeId.ORRERY -> AlarmTone.HOROLOGY
+            ThemeId.NEBULA -> AlarmTone.CELESTA
+            ThemeId.ABYSS -> AlarmTone.TIDE
+            ThemeId.NEON_RAIN -> AlarmTone.NEON
+        }
+    }
+
+    private enum class EndReason { DISMISS, SNOOZE, ADD_MINUTE, TIMEOUT, PREEMPTED, QUIET }
+
+    private class Active(var session: RingSession) {
+        val startedElapsed: Long = SystemClock.elapsedRealtime()
+        var voice: AlarmVoice? = null
+        var ringtone: Ringtone? = null
+        var focus: AudioFocusRequest? = null
+        var callTone: ToneGenerator? = null
+        var inCall = false
+        var voiceStarts = 0
+        var ticks = 0
+    }
+
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var audio: AudioManager
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var current: Active? = null
+    private val queue = ArrayDeque<RingSession>()
+    private var isForeground = false
+    private var lastStartId = 0
+
+    private val alarmAttributes: AudioAttributes = AudioAttributes.Builder()
+        .setUsage(AudioAttributes.USAGE_ALARM)
+        .setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION)
+        .build()
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        instance = this
+        audio = getSystemService(AudioManager::class.java)
+        AlarmRepository.init(this)
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        instance = this
+        lastStartId = startId
+        if (intent?.action == ACTION_RING) handleRing(intent)
+        if (current == null) {
+            // Nothing (left) to ring: still honour the startForegroundService contract, then leave.
+            if (!isForeground) promote(placeholder())
+            shutdown()
+        }
+        return START_NOT_STICKY
+    }
+
+    override fun onDestroy() {
+        if (instance === this) instance = null
+        val a = current
+        current = null
+        if (a != null) {
+            stopSound(a)
+            if (a.session.kind == RingKind.TIMER) TimerController.onRingEnded()
+        }
+        queue.clear()
+        handler.removeCallbacksAndMessages(null)
+        RingState.levelSource = null
+        RingState.publish(null)
+        SceneBus.ringing = 0f
+        SceneBus.ringingMinuteOfDay = -1
+        releaseWakeLock()
+        super.onDestroy()
+    }
+
+    // ---- entry points (main thread) ----
+
+    internal fun handleRing(intent: Intent) {
+        val firedAt = intent.getLongExtra(EXTRA_FIRED_AT, System.currentTimeMillis())
+        if (System.currentTimeMillis() - firedAt > ALARM_SILENCE_MS) {
+            Log.i(TAG, "stale ring request ignored")
+            return
+        }
+        if (!RingState.claim(intent.getLongExtra(EXTRA_TOKEN, 0L))) return
+        val session = buildSession(this, intent) ?: return
+        accept(session)
+    }
+
+    internal fun dismiss() = end(EndReason.DISMISS)
+
+    internal fun snoozeOrExtend() =
+        end(if (current?.session?.kind == RingKind.TIMER) EndReason.ADD_MINUTE else EndReason.SNOOZE)
+
+    private fun endTimerQuietlyInternal() {
+        queue.removeAll { it.kind == RingKind.TIMER }
+        if (current?.session?.kind == RingKind.TIMER) {
+            stopActive(EndReason.QUIET)
+            next()
+        }
+    }
+
+    // ---- sessions ----
+
+    private fun accept(session: RingSession) {
+        val a = current
+        when {
+            a == null -> begin(session)
+            a.session.kind == RingKind.ALARM && session.kind == RingKind.ALARM &&
+                session.firedElapsed - a.startedElapsed < MERGE_WINDOW_MS -> merge(a, session)
+            a.session.kind == RingKind.TIMER && session.kind == RingKind.ALARM -> {
+                // An alarm outranks a finished timer: the timer is reported, the alarm takes the stage.
+                stopActive(EndReason.PREEMPTED)
+                begin(session)
+            }
+            else -> queue.addLast(session)
+        }
+    }
+
+    private fun merge(a: Active, extra: RingSession) {
+        val alarms = (a.session.alarms + extra.alarms).distinctBy { it.id }
+        a.session = a.session.copy(
+            alarms = alarms,
+            title = alarmTitle(this, alarms.map { it.label }),
+            vibrate = a.session.vibrate || extra.vibrate,
+        )
+        RingState.publish(a.session)
+        promote(Notifications.ring(this, a.session))
+        showRingScreen()
+    }
+
+    private fun begin(session: RingSession) {
+        val a = Active(session)
+        current = a
+        acquireWakeLock()
+        promote(Notifications.ring(this, session))
+        showRingScreen()
+        if (isInCall()) enterCall(a) else startVoice(a)
+        RingState.levelSource = { levelOf(a) }
+        RingState.publish(session)
+        SceneBus.ringingMinuteOfDay = session.minuteOfDay
+        SceneBus.ringing = MIN_RINGING
+        handler.removeCallbacks(ticker)
+        handler.post(ticker)
+        handler.removeCallbacks(silencer)
+        handler.postDelayed(silencer, if (session.kind == RingKind.ALARM) ALARM_SILENCE_MS else TIMER_SILENCE_MS)
+    }
+
+    private fun end(reason: EndReason) {
+        if (current == null) {
+            if (queue.isEmpty()) shutdown()
+            return
+        }
+        stopActive(reason)
+        next()
+    }
+
+    /** Silences the current session and applies the outcome of [reason]. Does not start the next one. */
+    private fun stopActive(reason: EndReason) {
+        val a = current ?: return
+        current = null
+        RingState.levelSource = null
+        handler.removeCallbacks(ticker)
+        handler.removeCallbacks(silencer)
+        stopSound(a)
+        val s = a.session
+        when (s.kind) {
+            RingKind.ALARM -> when (reason) {
+                EndReason.SNOOZE, EndReason.ADD_MINUTE -> {
+                    s.alarms.forEach { snoozeCounts[it.id] = (snoozeCounts[it.id] ?: 0) + 1 }
+                    AlarmRepository.snooze(s.alarms.map { it.id }, System.currentTimeMillis() + SNOOZE_MINUTES * 60_000L)
+                }
+                EndReason.TIMEOUT, EndReason.PREEMPTED -> {
+                    s.alarms.forEach { snoozeCounts.remove(it.id) }
+                    s.alarms.forEach { Notifications.postMissedAlarm(this, it) }
+                }
+                EndReason.DISMISS -> s.alarms.forEach { snoozeCounts.remove(it.id) }
+                EndReason.QUIET -> Unit
+            }
+            RingKind.TIMER -> when (reason) {
+                EndReason.ADD_MINUTE, EndReason.SNOOZE -> TimerController.addMs(60_000L)
+                EndReason.TIMEOUT, EndReason.PREEMPTED -> {
+                    TimerController.onRingEnded()
+                    Notifications.postMissedTimer(this, TimerController.state.value.durationMs)
+                }
+                EndReason.DISMISS -> TimerController.onRingEnded()
+                EndReason.QUIET -> Unit
+            }
+        }
+    }
+
+    /** Starts the next queued session, or shuts down. */
+    private fun next() {
+        val now = SystemClock.elapsedRealtime()
+        while (queue.isNotEmpty()) {
+            val s = queue.removeFirst()
+            val limit = if (s.kind == RingKind.ALARM) ALARM_SILENCE_MS else TIMER_SILENCE_MS
+            if (now - s.firedElapsed > limit) {
+                if (s.kind == RingKind.ALARM) {
+                    s.alarms.forEach { Notifications.postMissedAlarm(this, it) }
+                } else {
+                    TimerController.onRingEnded()
+                    Notifications.postMissedTimer(this, TimerController.state.value.durationMs)
+                }
+                continue
+            }
+            begin(s)
+            return
+        }
+        shutdown()
+    }
+
+    private fun shutdown() {
+        // New ring requests from here on go through startForegroundService (they may race with our stop).
+        if (instance === this) instance = null
+        handler.removeCallbacks(ticker)
+        handler.removeCallbacks(silencer)
+        RingState.levelSource = null
+        RingState.publish(null)
+        SceneBus.ringing = 0f
+        SceneBus.ringingMinuteOfDay = -1
+        releaseWakeLock()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        isForeground = false
+        // Only stops if no newer start request is pending (that one will then ring).
+        stopSelf(lastStartId)
+    }
+
+    // ---- sound, vibration, calls ----
+
+    private val ticker = object : Runnable {
+        override fun run() {
+            val a = current ?: return
+            a.ticks++
+            val level = levelOf(a)
+            SceneBus.ringing = level.coerceAtLeast(MIN_RINGING)
+            if (a.ticks % 10 == 0) {
+                val call = isInCall()
+                if (call && !a.inCall) {
+                    stopVoice(a)
+                    enterCall(a)
+                } else if (!call && a.inCall) {
+                    leaveCall(a)
+                    startVoice(a)
+                }
+            }
+            if (a.inCall) {
+                if (a.ticks % 40 == 1) {
+                    try { a.callTone?.startTone(ToneGenerator.TONE_PROP_BEEP2, 400) } catch (_: Exception) { }
+                }
+            } else if (a.session.vibrate && a.ticks % 15 == 1) {
+                try { Haptics.alarmPulse(level.coerceAtLeast(0.35f)) } catch (t: Throwable) { Log.w(TAG, "alarm pulse failed", t) }
+            }
+            handler.postDelayed(this, TICK_MS)
+        }
+    }
+
+    private val silencer = Runnable { end(EndReason.TIMEOUT) }
+
+    private fun levelOf(a: Active): Float {
+        a.voice?.let { v -> return try { v.level } catch (_: Throwable) { 1f } }
+        return when {
+            a.ringtone != null -> 1f
+            a.inCall -> 0.15f
+            else -> 0f
+        }
+    }
+
+    private fun startVoice(a: Active) {
+        requestFocus(a)
+        // After a call interruption, come back sooner than the full gentle ramp.
+        val ramp = if (a.voiceStarts > 0) minOf(a.session.rampSeconds, 10) else a.session.rampSeconds
+        a.voiceStarts++
+        try {
+            a.voice = AlarmVoice(this, a.session.tone, ramp).also { it.start() }
+        } catch (t: Throwable) {
+            Log.e(TAG, "alarm voice failed; falling back to the system alarm sound", t)
+            a.voice = null
+            a.ringtone = systemRingtone()?.also {
+                try { it.play() } catch (e: Exception) { Log.e(TAG, "system alarm sound failed too", e) }
+            }
+        }
+    }
+
+    private fun stopVoice(a: Active) {
+        try { a.voice?.stop() } catch (t: Throwable) { Log.w(TAG, "voice stop failed", t) }
+        a.voice = null
+        try { a.ringtone?.stop() } catch (_: Exception) { }
+        a.ringtone = null
+        a.focus?.let { try { audio.abandonAudioFocusRequest(it) } catch (_: Exception) { } }
+        a.focus = null
+    }
+
+    private fun stopSound(a: Active) {
+        stopVoice(a)
+        leaveCall(a)
+    }
+
+    private fun requestFocus(a: Active) {
+        if (a.focus != null) return
+        val req = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT)
+            .setAudioAttributes(alarmAttributes)
+            .setOnAudioFocusChangeListener({ /* alarms keep ringing; calls are handled via the audio mode */ }, handler)
+            .build()
+        try {
+            audio.requestAudioFocus(req)
+            a.focus = req
+        } catch (e: Exception) {
+            Log.w(TAG, "audio focus request failed", e)
+        }
+    }
+
+    private fun systemRingtone(): Ringtone? = try {
+        val uri = RingtoneManager.getActualDefaultRingtoneUri(this, RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+        RingtoneManager.getRingtone(this, uri)?.apply {
+            audioAttributes = alarmAttributes
+            isLooping = true
+        }
+    } catch (e: Exception) {
+        Log.e(TAG, "no system alarm sound available", e)
+        null
+    }
+
+    private fun isInCall(): Boolean = when (audio.mode) {
+        AudioManager.MODE_IN_CALL, AudioManager.MODE_IN_COMMUNICATION,
+        AudioManager.MODE_RINGTONE, AudioManager.MODE_CALL_SCREENING -> true
+        else -> false
+    }
+
+    private fun enterCall(a: Active) {
+        a.inCall = true
+        if (a.callTone == null) {
+            a.callTone = try { ToneGenerator(AudioManager.STREAM_VOICE_CALL, 35) } catch (e: Exception) { null }
+        }
+    }
+
+    private fun leaveCall(a: Active) {
+        a.inCall = false
+        try { a.callTone?.release() } catch (_: Exception) { }
+        a.callTone = null
+    }
+
+    /**
+     * The full-screen intent only launches [RingActivity] when the device is idle or locked; while someone is
+     * using the phone (e.g. with ClockForm open) Android shows just the heads-up. So also try a direct launch:
+     * allowed while the app has a visible window, silently refused otherwise (then the notification stays the
+     * way in). Skipped when the ring screen is already up; singleInstance makes any repeat a harmless onNewIntent.
+     */
+    private fun showRingScreen() {
+        if (RingActivity.active) return
+        try {
+            startActivity(
+                Intent(this, RingActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_USER_ACTION),
+            )
+        } catch (e: Exception) {
+            Log.i(TAG, "ring screen not launched directly (${e.javaClass.simpleName}); the notification remains", e)
+        }
+    }
+
+    // ---- foreground, wake lock ----
+
+    private fun promote(n: Notification) {
+        try {
+            startForeground(Notifications.ID_RING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            isForeground = true
+        } catch (e: Exception) {
+            Log.e(TAG, "startForeground failed", e)
+        }
+    }
+
+    private fun placeholder(): Notification =
+        Notification.Builder(this, Notifications.CHANNEL_UPCOMING)
+            .setSmallIcon(R.drawable.ic_stat_alarm)
+            .setContentTitle(getString(R.string.alarm_title))
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setLocalOnly(true)
+            .build()
+
+    private fun acquireWakeLock() {
+        val wl = wakeLock ?: getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "ClockForm:ring")
+            .also {
+                it.setReferenceCounted(false)
+                wakeLock = it
+            }
+        // Re-armed per session; the timeout is a safety net, shutdown releases it.
+        wl.acquire(ALARM_SILENCE_MS + 60_000L)
+    }
+
+    private fun releaseWakeLock() {
+        wakeLock?.let { if (it.isHeld) try { it.release() } catch (_: Exception) { } }
+    }
+}
