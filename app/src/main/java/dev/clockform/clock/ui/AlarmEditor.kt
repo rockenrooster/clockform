@@ -157,7 +157,7 @@ private fun AlarmEditor(
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
-            .drawBehind { drawRect(Color.Black.copy(alpha = 0.72f)) }
+            .drawBehind { drawRect(ui.scrim.copy(alpha = 0.72f)) }
             // Swallow touches so nothing underneath reacts while the editor is up.
             .pointerInput(Unit) { detectTapGestures { } },
         // Portrait: a centred sheet. Landscape: the right-hand column, the dimmed world still visible on the left.
@@ -211,7 +211,7 @@ private fun AlarmEditor(
                         .cascade(1)
                         .drawBehind {
                             val r = 28.dp.toPx()
-                            drawRoundRect(Color.Black.copy(alpha = 0.6f), cornerRadius = CornerRadius(r, r))
+                            drawRoundRect(ui.scrim.copy(alpha = 0.6f), cornerRadius = CornerRadius(r, r))
                             drawGlass(ui, r, 0f)
                         }
                         .padding(horizontal = 14.dp, vertical = 4.dp),
@@ -403,6 +403,10 @@ private fun waveSample(tone: AlarmTone, x: Float, phase: Float): Float {
         // Pulsing square synth.
         AlarmTone.NEON -> 0.75f * sign(sin(tau * 4f * x - phase)) * (0.55f + 0.45f * sin(tau * x))
         // An escapement: tick, tock.
+        // Pure crystal partials beating slowly against each other.
+        AlarmTone.GLASS -> 0.65f * sin(tau * 22f * x - phase * 2f) * (0.45f + 0.55f * kotlin.math.cos(tau * 2f * x - phase * 0.5f))
+        // A slow swell from coals, crackling as it rises.
+        AlarmTone.EMBER -> x * (0.7f * sin(tau * 2.5f * x - phase) + 0.3f * sin(tau * 41f * x + phase * 3f) * sign(sin(tau * 7f * x)))
         AlarmTone.HOROLOGY -> {
             val beat = ((x * 6f + phase / tau) % 1f)
             exp(-beat * 9f) * sin(tau * 28f * x) * (if (((x * 6f + phase / tau).toInt()) % 2 == 0) 1f else 0.6f)

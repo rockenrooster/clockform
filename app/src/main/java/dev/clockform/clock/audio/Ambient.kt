@@ -41,6 +41,8 @@ internal class AmbientEngine(private val sr: Float) {
         ThemeId.NEBULA -> NebulaAmbient(sr)
         ThemeId.ABYSS -> AbyssAmbient(sr)
         ThemeId.NEON_RAIN -> NeonRainAmbient(sr)
+        ThemeId.PRISM -> PrismAmbient(sr)
+        ThemeId.FORGE -> ForgeAmbient(sr)
     }
 
     /** True while anything is (or should become) audible. */

@@ -14,6 +14,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
@@ -28,16 +29,23 @@ import java.time.ZoneId
  */
 object Conductor {
     private var scope: CoroutineScope? = null
-    private var lastTimerState: TimerSnapshot.State? = null
+    /** Last seen state per timer id, to catch RUNNING → RINGING. */
+    private val lastTimerState = HashMap<Int, TimerSnapshot.State>()
     private var tock = false
 
     fun start() {
         if (scope != null) return
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
-        lastTimerState = TimerController.state.value.state
+        lastTimerState.clear()
+        TimerController.timers.value.forEach { lastTimerState[it.id] = it.state }
         s.launch { clock() }
-        s.launch { TimerController.state.collectLatest { timer(it) } }
+        // Every timer counts down its own last ten seconds, focused or not.
+        s.launch {
+            TimerController.timers.collectLatest { list ->
+                coroutineScope { for (t in list) launch { timer(t) } }
+            }
+        }
         s.launch { StopwatchController.state.collectLatest { stopwatch(it) } }
     }
 
@@ -72,8 +80,8 @@ object Conductor {
 
     /** The last ten seconds: a tick each second, rising in strength; a completion burst when it rings. */
     private suspend fun timer(s: TimerSnapshot) {
-        val prev = lastTimerState
-        lastTimerState = s.state
+        val prev = lastTimerState[s.id]
+        lastTimerState[s.id] = s.state
         if (s.state == TimerSnapshot.State.RINGING && prev == TimerSnapshot.State.RUNNING) {
             // Visual only: the ring service sounds the completion.
             Fx.burst(BurstKind.TIMER_COMPLETE, strength = 1f)

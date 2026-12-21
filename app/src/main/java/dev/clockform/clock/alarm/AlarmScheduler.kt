@@ -25,12 +25,15 @@ object AlarmScheduler {
     // Request codes: every PendingIntent in this package has its own.
     internal const val REQ_ALARM_FIRE = 100
     internal const val REQ_ALARM_SHOW = 101
-    internal const val REQ_TIMER_FIRE = 200
+    /** The single-timer build's fire request code: only cancelled now (migration). */
+    private const val REQ_TIMER_FIRE_LEGACY = 200
     internal const val REQ_TIMER_SHOW = 201
-    internal const val REQ_TIMER_PAUSE = 210
-    internal const val REQ_TIMER_RESUME = 211
-    internal const val REQ_TIMER_RESET = 212
-    internal const val REQ_TIMER_ADD = 213
+    // Per-timer request codes: base + timer id (ids stay below TimerBook.MAX_ID = 999).
+    internal const val REQ_TIMER_FIRE_BASE = 20_000
+    internal const val REQ_TIMER_PAUSE_BASE = 21_000
+    internal const val REQ_TIMER_RESUME_BASE = 22_000
+    internal const val REQ_TIMER_RESET_BASE = 23_000
+    internal const val REQ_TIMER_ADD_BASE = 24_000
     internal const val REQ_RING_FULLSCREEN = 300
     internal const val REQ_RING_DISMISS = 301
     internal const val REQ_RING_SNOOZE = 302
@@ -61,14 +64,28 @@ object AlarmScheduler {
             .cancel(fireIntent(context, AlarmReceiver.ACTION_FIRE_ALARM, REQ_ALARM_FIRE))
     }
 
-    internal fun scheduleTimer(context: Context, atMs: Long) {
-        setClock(context, atMs, fireIntent(context, AlarmReceiver.ACTION_FIRE_TIMER, REQ_TIMER_FIRE), showIntent(context, Mode.TIMER))
+    /** One exact entry per running timer, each with its own request code. */
+    internal fun scheduleTimer(context: Context, timerId: Int, atMs: Long) {
+        setClock(context, atMs, timerFireIntent(context, timerId), showIntent(context, Mode.TIMER))
     }
 
-    internal fun cancelTimer(context: Context) {
-        context.getSystemService(AlarmManager::class.java)
-            .cancel(fireIntent(context, AlarmReceiver.ACTION_FIRE_TIMER, REQ_TIMER_FIRE))
+    internal fun cancelTimer(context: Context, timerId: Int) {
+        context.getSystemService(AlarmManager::class.java).cancel(timerFireIntent(context, timerId))
     }
+
+    internal fun cancelLegacyTimer(context: Context) {
+        context.getSystemService(AlarmManager::class.java)
+            .cancel(fireIntent(context, AlarmReceiver.ACTION_FIRE_TIMER, REQ_TIMER_FIRE_LEGACY))
+    }
+
+    private fun timerFireIntent(context: Context, timerId: Int): PendingIntent =
+        PendingIntent.getBroadcast(
+            context, REQ_TIMER_FIRE_BASE + timerId,
+            Intent(context, AlarmReceiver::class.java)
+                .setAction(AlarmReceiver.ACTION_FIRE_TIMER)
+                .putExtra(AlarmReceiver.EXTRA_TIMER_ID, timerId),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
 
     private fun setClock(context: Context, atMs: Long, operation: PendingIntent, show: PendingIntent) {
         val am = context.getSystemService(AlarmManager::class.java)

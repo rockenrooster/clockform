@@ -26,7 +26,17 @@ internal object EngineWorker {
         }
     }
 
+    /** Background work that must never delay the current theme (pre-warming other themes). */
+    private val low: ExecutorService = Executors.newSingleThreadExecutor { r ->
+        Thread(r, "ClockForm-Prewarm").apply {
+            isDaemon = true
+            priority = Thread.MIN_PRIORITY
+        }
+    }
+
     fun post(task: Runnable) = executor.execute(task)
+
+    fun postLow(task: Runnable) = low.execute(task)
 }
 
 /** Theme-shader uniforms (common.glsl), by index into [ProgramEntry.loc]. */
@@ -158,38 +168,51 @@ internal class ShaderLibrary(context: Context) {
         return e
     }
 
-    /** Starts (or returns) the build of [theme] at [quality]. Call on changes only, not every frame. */
-    fun request(theme: ThemeId, quality: Int): ProgramEntry {
+    /**
+     * Starts (or returns) the build of [theme] at [quality]. Call on changes only, not every frame. [background]
+     * (pre-warm) prepares on the low-priority worker so it never delays the current theme.
+     */
+    fun request(theme: ThemeId, quality: Int, background: Boolean = false): ProgramEntry {
         val i = theme.ordinal * 4 + quality
         entries[i]?.let { return it }
         val e = ProgramEntry("${theme.name} (QUALITY $quality)", theme, quality)
         entries[i] = e
-        EngineWorker.post { prepare(e) }
+        if (background) EngineWorker.postLow { prepare(e) } else EngineWorker.post { prepare(e) }
         return e
     }
 
     fun isRequested(theme: ThemeId, quality: Int): Boolean = entries[theme.ordinal * 4 + quality] != null
 
-    /** Advances builds in flight: at most one blocking GL step per frame. */
-    fun pump() {
-        var budget = 1
+    /**
+     * Advances builds in flight: at most one blocking GL step per frame. [priority] (the theme on or about to come
+     * on screen) is served first, so pre-warm work never delays it.
+     */
+    fun pump(priority: ProgramEntry?) {
+        budget = 1
+        if (priority != null && !priority.settled) advance(priority)
         for (e in entries) {
-            if (e == null || e.settled) continue
-            when (e.state) {
-                ProgramEntry.PREPARING -> if (e.prepared && budget > 0) {
-                    budget--
-                    startBuild(e)
-                }
-                ProgramEntry.COMPILING -> if (GlUtil.programInt(e.program, GL_COMPLETION_STATUS_KHR) != 0) finishLink(e)
-                ProgramEntry.LINK_NEXT -> if (budget > 0) {
-                    budget--
-                    GLES30.glLinkProgram(e.program)
-                    e.state = ProgramEntry.CHECK_NEXT
-                }
-                ProgramEntry.CHECK_NEXT -> if (budget > 0) {
-                    budget--
-                    finishLink(e)
-                }
+            if (e == null || e.settled || e === priority) continue
+            advance(e)
+        }
+    }
+
+    private var budget = 0
+
+    private fun advance(e: ProgramEntry) {
+        when (e.state) {
+            ProgramEntry.PREPARING -> if (e.prepared && budget > 0) {
+                budget--
+                startBuild(e)
+            }
+            ProgramEntry.COMPILING -> if (GlUtil.programInt(e.program, GL_COMPLETION_STATUS_KHR) != 0) finishLink(e)
+            ProgramEntry.LINK_NEXT -> if (budget > 0) {
+                budget--
+                GLES30.glLinkProgram(e.program)
+                e.state = ProgramEntry.CHECK_NEXT
+            }
+            ProgramEntry.CHECK_NEXT -> if (budget > 0) {
+                budget--
+                finishLink(e)
             }
         }
     }
@@ -208,13 +231,22 @@ internal class ShaderLibrary(context: Context) {
                 if (dir != null) {
                     val file = File(dir, sha256(driverKey + "\n" + asset(VS_FULLSCREEN) + "\n" + src) + ".bin")
                     e.cacheFile = file
+                    // A cached binary is only a shortcut: a truncated or unreadable file (power loss, a restored
+                    // snapshot, a full disk) is deleted and the theme compiles from source instead of failing.
                     if (file.isFile) {
-                        DataInputStream(FileInputStream(file).buffered()).use { input ->
-                            val format = input.readInt()
-                            val bytes = ByteArray((file.length() - 4).toInt())
-                            input.readFully(bytes)
-                            e.binaryFormat = format
-                            e.binary = bytes
+                        try {
+                            if (file.length() <= 4L) throw java.io.EOFException("empty program binary")
+                            DataInputStream(FileInputStream(file).buffered()).use { input ->
+                                val format = input.readInt()
+                                val bytes = ByteArray((file.length() - 4).toInt())
+                                input.readFully(bytes)
+                                e.binaryFormat = format
+                                e.binary = bytes
+                            }
+                        } catch (t: Throwable) {
+                            Log.w(GlUtil.TAG, "${e.label}: discarding an unreadable program binary ($t)")
+                            e.binary = null
+                            try { file.delete() } catch (_: Throwable) { }
                         }
                     }
                 }
@@ -228,6 +260,8 @@ internal class ShaderLibrary(context: Context) {
     }
 
     private fun saveBinary(file: File, format: Int, bytes: ByteArray) = EngineWorker.post {
+        // Some drivers (the emulator's among them) report a zero-length binary for large programs: nothing to keep.
+        if (bytes.isEmpty()) return@post
         try {
             val dir = file.parentFile ?: return@post
             dir.mkdirs()

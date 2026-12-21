@@ -35,7 +35,7 @@ internal class AlarmSynth(private val sr: Float, tone: AlarmTone, rampSeconds: I
     private val bells = BellPool(sr, 24)
     private val pad = PadSynth(sr, score.pad)
     private val plucks = PluckPool(sr, 10)
-    private val drums = DrumKit(sr, rng)
+    private val drums = DrumKit(sr, rng).apply { tickPitch = score.tickPitch }
     private val atmos = AtmosGen(sr, score.atmos, rng)
     private val rv = Reverb(sr, 2.6f).apply { set(score.reverbSize, score.reverbDecay, score.reverbDamp, 0.025f, 0.75f) }
     private val echo = Echo(sr, 1f).apply {
@@ -193,7 +193,7 @@ internal class AlarmSynth(private val sr: Float, tone: AlarmTone, rampSeconds: I
         // Rhythm.
         val d = score.drums
         val gd = gDrums
-        if (score.atmos == Atmos.ROOM && d.tick[pos] > 0f) {
+        if (d.tick[pos] > 0f) {
             // The escapement is there from the start (quiet), and grows with the piece.
             drums.tick(d.tick[pos] * (0.25f + 0.75f * smoothstep(0f, 0.8f, p)), pos % 4 == 0)
         }
@@ -410,8 +410,10 @@ private class DrumKit(private val sr: Float, private val rng: Rng) {
     fun snare(v: Float) { sAmp = v * 0.22f; sTone = v * 0.2f; sPh = 0f }
     fun hat(v: Float) { hAmp = v * 0.08f; hK = t60Coef(if (rng.chance(0.12f)) 0.2f else 0.05f, sr) }
     fun shaker(v: Float) { shAmp = v * 0.06f }
+    var tickPitch = 1f
+
     fun tick(v: Float, tick: Boolean) {
-        val p = if (tick) 1f else 0.9f
+        val p = (if (tick) 1f else 0.9f) * tickPitch
         this.tick[0].set(3150f * p, 0.05f, sr); this.tick[1].set(4870f * p, 0.035f, sr); this.tick[2].set(640f * p, 0.03f, sr)
         tickExc += v * 0.5f
     }
@@ -476,10 +478,35 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
     // Shimmer.
     private val dust = Array(4) { RotVoice() }
     private val dustNotes = intArrayOf(93, 97, 100, 102, 104, 105)
+    private var gust = 0.5f
+
+    // Fire: crackle pops on four resonators; they grow denser as the piece builds.
+    private val pops = Array(4) { Reson() }
+    private val popBurst = IntArray(4)
+    private val popAmp = FloatArray(4)
+    private val popL = FloatArray(4)
+    private val popR = FloatArray(4)
+    private var popNext = 0
+
+    private fun spawnPops(n: Int) {
+        var expected = (2f + 14f * clamp01(progress)) * n / sr
+        while (expected > 0f) {
+            if (rng.next() < min(expected, 1f)) {
+                val k = popNext; popNext = (popNext + 1) % 4
+                pops[k].set(rng.range(600f, 3800f), rng.range(0.003f, 0.012f), sr)
+                popBurst[k] = (rng.range(0.0003f, 0.001f) * sr).toInt() + 1
+                popAmp[k] = rng.range(0.2f, 0.8f)
+                val p = rng.bi() * 0.8f
+                popL[k] = panL(p); popR[k] = panR(p)
+            }
+            expected -= 1f
+        }
+    }
     private var dustNext = 0
     private var dustIn = (2f * sr).toInt()
 
     fun render(dl: FloatArray, dr: FloatArray, sl: FloatArray, srr: FloatArray, off: Int, n: Int) {
+        if (kind == Atmos.FIRE) spawnPops(n)
         ctl -= n
         if (ctl <= 0) {
             ctl = 256
@@ -489,6 +516,7 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
                     lp.set(350f + 1400f * w * w, 0.5f, sr)
                 }
                 Atmos.RAIN -> lp.set(2600f, 0.5f, sr)
+                Atmos.BREEZE -> { gust = 0.3f + 0.7f * Sine.at01(wavePh).let { it * it }; lp.set(2500f + 2500f * gust, 0.7f, sr) }
                 else -> lp.set(1200f, 0.6f, sr)
             }
         }
@@ -513,6 +541,26 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
                     val y = lp.bp * 0.08f * level
                     yl += y; yr += y
                 }
+                Atmos.BREEZE -> {
+                    wavePh += waveRate / sr; if (wavePh >= 1f) { wavePh -= 1f; waveRate = 1f / rng.range(6f, 11f) }
+                    val pn = noise.pink()
+                    lp.process(pn - lp2.lp(pn))
+                    val y = lp.bp * 0.05f * gust * level
+                    yl += y * 0.8f; yr += y * 1.2f
+                    send += y * 0.3f
+                }
+                Atmos.FIRE -> {
+                    val roar = lp2.lp(noise.brown()) * 0.12f * level * (0.4f + 0.6f * clamp01(progress))
+                    var pl = 0f; var pr = 0f
+                    for (k in 0 until 4) {
+                        var x = 0f
+                        if (popBurst[k] > 0) { x = noise.white() * popAmp[k]; popBurst[k]-- }
+                        val y = pops[k].process(x)
+                        pl += y * popL[k]; pr += y * popR[k]
+                    }
+                    yl += roar + pl * 0.1f * level; yr += roar + pr * 0.1f * level
+                    send += (pl + pr) * 0.03f * level
+                }
                 Atmos.ROOM, Atmos.SHIMMER -> {
                     val y = lp2.lp(noise.brown()) * 0.1f * level
                     yl += y; yr += y
@@ -522,7 +570,7 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
             sl[i] += send; srr[i] += send
         }
         if (kind == Atmos.AIR_BIRDS && progress > 0.5f) birds(dl, dr, sl, srr, off, n)
-        if (kind == Atmos.SHIMMER) shimmer(dl, dr, sl, srr, off, n)
+        if (kind == Atmos.SHIMMER || kind == Atmos.BREEZE) shimmer(dl, dr, sl, srr, off, n)
     }
 
     private fun birds(dl: FloatArray, dr: FloatArray, sl: FloatArray, srr: FloatArray, off: Int, n: Int) {

@@ -12,5 +12,7 @@ object Themes {
         ThemeId.NEBULA -> NebulaTheme.spec
         ThemeId.ABYSS -> AbyssTheme.spec
         ThemeId.NEON_RAIN -> NeonRainTheme.spec
+        ThemeId.PRISM -> PrismTheme.spec
+        ThemeId.FORGE -> ForgeTheme.spec
     }
 }

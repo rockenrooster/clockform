@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
@@ -38,18 +39,26 @@ class Ui(
     /** Medium, for small-caps labels (thin weights vanish at label size). */
     val label: FontFamily,
     val italic: Boolean,
+    /** True for a daylight palette (dark ink on light glass). Decided from the ink's luminance. */
+    val light: Boolean = false,
 ) {
+    /** What scrims, plates and panel sheets are made of: deep black for night worlds, warm white for daylight. */
+    val scrim: Color get() = if (light) Color(0xFFF6F4EF) else Color.Black
+
+    /** The text halo: a soft dark shadow under light ink, a soft light glow around dark ink. */
+    val halo: Shadow get() = if (light) LIGHT_HALO else DARK_HALO
+
     /** Small caps: generous tracking, medium weight. Pass upper-case text. */
     fun caps(size: TextUnit = 11.sp, color: Color = inkDim, tracking: Float = 0.22f) =
-        TextStyle(color = color, fontSize = size, fontFamily = label, letterSpacing = tracking.em, shadow = TEXT_SHADOW)
+        TextStyle(color = color, fontSize = size, fontFamily = label, letterSpacing = tracking.em, shadow = halo)
 
     fun text(size: TextUnit = 15.sp, color: Color = ink) =
-        TextStyle(color = color, fontSize = size, fontFamily = body, letterSpacing = 0.01.em, shadow = TEXT_SHADOW)
+        TextStyle(color = color, fontSize = size, fontFamily = body, letterSpacing = 0.01.em, shadow = halo)
 
     fun numerals(size: TextUnit, color: Color = ink) =
         TextStyle(
             color = color, fontSize = size, fontFamily = display, letterSpacing = 0.02.em,
-            fontFeatureSettings = "tnum", shadow = TEXT_SHADOW,
+            fontFeatureSettings = "tnum", shadow = halo,
         )
 }
 
@@ -59,7 +68,11 @@ val LocalUi = compositionLocalOf<Ui> { error("No Ui provided") }
  * A soft dark halo under all overlay text so small caps stay legible over the brightest scene art (Orrery's
  * polished gold, Neon Rain's signs) without boxing every label.
  */
-private val TEXT_SHADOW = Shadow(color = Color.Black.copy(alpha = 0.75f), offset = Offset(0f, 1f), blurRadius = 8f)
+private val DARK_HALO = Shadow(color = Color.Black.copy(alpha = 0.75f), offset = Offset(0f, 1f), blurRadius = 8f)
+private val LIGHT_HALO = Shadow(color = Color.White.copy(alpha = 0.85f), offset = Offset(0f, 0.5f), blurRadius = 9f)
+
+/** A palette is "light" when its ink is dark. */
+fun isLightPalette(inkArgb: Long): Boolean = argb(inkArgb).luminance() < 0.4f
 
 fun argb(v: Long): Color = Color(v.toInt())
 
@@ -85,7 +98,7 @@ fun rememberUi(spec: ThemeSpec): Ui {
     val accent by animateColorAsState(argb(spec.ui.accent), fade, label = "accent")
     val glass by animateColorAsState(argb(spec.ui.glass), fade, label = "glass")
     val edge by animateColorAsState(argb(spec.ui.glassEdge), fade, label = "edge")
-    return Ui(ink, inkDim, accent, glass, edge, fam.display, fam.body, fam.label, spec.font.italic)
+    return Ui(ink, inkDim, accent, glass, edge, fam.display, fam.body, fam.label, spec.font.italic, isLightPalette(spec.ui.ink))
 }
 
 /** Static overlay look for a theme that isn't current (theme gallery cards). */
@@ -93,7 +106,7 @@ fun staticUi(spec: ThemeSpec): Ui {
     val fam = families(spec.font)
     return Ui(
         argb(spec.ui.ink), argb(spec.ui.inkDim), argb(spec.ui.accent), argb(spec.ui.glass), argb(spec.ui.glassEdge),
-        fam.display, fam.body, fam.label, spec.font.italic,
+        fam.display, fam.body, fam.label, spec.font.italic, isLightPalette(spec.ui.ink),
     )
 }
 

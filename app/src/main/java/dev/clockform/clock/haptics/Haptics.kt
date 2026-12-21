@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
+import android.os.SystemClock
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
 import android.os.VibrationEffect.Composition
@@ -81,13 +82,22 @@ object Haptics {
 
     @Volatile private var pulseLevel = 0f
     private var pulseRunning = false // handler thread only
+    @Volatile private var pulseRenewedAt = 0L
+    private const val PULSE_EXPIRY_MS = 5_000L
 
     private val breath = object : Runnable {
         override fun run() {
             try {
                 if (!pulseRunning) return
                 val lv = pulseLevel
-                if (lv <= 0f) { pulseRunning = false; return }
+                // Watchdog: the ring service renews the pulse every ~1.5 s while ringing. If nobody has renewed it
+                // for PULSE_EXPIRY_MS (a missed stop, a crashed caller), stop instead of vibrating forever.
+                val stale = SystemClock.uptimeMillis() - pulseRenewedAt > PULSE_EXPIRY_MS
+                if (lv <= 0f || stale) {
+                    pulseRunning = false
+                    vibrator?.cancel()
+                    return
+                }
                 playBreath(lv)
                 // Calm breathing that quickens as the alarm builds.
                 handler?.postDelayed(this, (3200f - 1600f * lv).toLong())
@@ -103,6 +113,7 @@ object Haptics {
     fun alarmPulse(level: Float) {
         try {
             pulseLevel = if (level.isNaN()) 0f else level.coerceIn(0f, 1f)
+            pulseRenewedAt = SystemClock.uptimeMillis()
             val h = handler ?: return
             h.post {
                 try {

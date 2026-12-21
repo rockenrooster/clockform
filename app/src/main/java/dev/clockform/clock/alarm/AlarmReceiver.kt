@@ -27,6 +27,8 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_STOPWATCH_LAP = "dev.clockform.clock.alarm.action.STOPWATCH_LAP"
         const val ACTION_STOPWATCH_RESET = "dev.clockform.clock.alarm.action.STOPWATCH_RESET"
         const val EXTRA_ALARM_ID = "dev.clockform.clock.alarm.extra.ALARM_ID"
+        /** Which timer a timer action acts on; absent = the focused timer. */
+        const val EXTRA_TIMER_ID = "dev.clockform.clock.alarm.extra.TIMER_ID"
     }
 
     override fun onReceive(context: Context, intent: Intent) {
@@ -41,7 +43,7 @@ class AlarmReceiver : BroadcastReceiver() {
                     svc.dismiss()
                 } else {
                     // The ring service never started (fallback notification): settle the state directly.
-                    if (kindOf(intent) == RingKind.TIMER) TimerController.reset()
+                    if (kindOf(intent) == RingKind.TIMER) TimerController.dismissRung(idsOf(intent))
                     Notifications.cancelRing(context)
                 }
             }
@@ -51,11 +53,9 @@ class AlarmReceiver : BroadcastReceiver() {
                     svc.snoozeOrExtend()
                 } else {
                     when (kindOf(intent)) {
-                        RingKind.TIMER -> TimerController.addMs(60_000L)
-                        RingKind.ALARM -> {
-                            val ids = intent.getIntArrayExtra(RingService.EXTRA_IDS)?.toList().orEmpty()
-                            AlarmRepository.snooze(ids, System.currentTimeMillis() + RingService.SNOOZE_MINUTES * 60_000L)
-                        }
+                        RingKind.TIMER -> TimerController.restartRung(idsOf(intent), 60_000L)
+                        RingKind.ALARM ->
+                            AlarmRepository.snooze(idsOf(intent), System.currentTimeMillis() + RingService.SNOOZE_MINUTES * 60_000L)
                         null -> Unit
                     }
                     Notifications.cancelRing(context)
@@ -66,10 +66,10 @@ class AlarmReceiver : BroadcastReceiver() {
                 if (id != 0) AlarmRepository.cancelSnooze(id)
             }
 
-            ACTION_TIMER_PAUSE -> TimerController.pause()
-            ACTION_TIMER_RESUME -> TimerController.resume()
-            ACTION_TIMER_RESET -> TimerController.reset()
-            ACTION_TIMER_ADD_MINUTE -> TimerController.addMs(60_000L)
+            ACTION_TIMER_PAUSE -> TimerController.pause(timerIdOf(intent))
+            ACTION_TIMER_RESUME -> TimerController.resume(timerIdOf(intent))
+            ACTION_TIMER_RESET -> TimerController.reset(timerIdOf(intent))
+            ACTION_TIMER_ADD_MINUTE -> TimerController.addMs(60_000L, timerIdOf(intent))
 
             ACTION_STOPWATCH_START -> StopwatchController.start()
             ACTION_STOPWATCH_PAUSE -> StopwatchController.pause()
@@ -79,6 +79,12 @@ class AlarmReceiver : BroadcastReceiver() {
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }
     }
+
+    private fun idsOf(intent: Intent): List<Int> =
+        intent.getIntArrayExtra(RingService.EXTRA_IDS)?.toList().orEmpty()
+
+    private fun timerIdOf(intent: Intent): Int =
+        intent.getIntExtra(EXTRA_TIMER_ID, 0).takeIf { it != 0 } ?: TimerController.focusedId.value
 
     private fun kindOf(intent: Intent): RingKind? =
         RingKind.entries.firstOrNull { it.name == intent.getStringExtra(RingService.EXTRA_KIND) }

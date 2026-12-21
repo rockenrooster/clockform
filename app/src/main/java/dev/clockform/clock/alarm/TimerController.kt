@@ -9,83 +9,101 @@ import dev.clockform.clock.core.TimerSnapshot.State
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The countdown timer. Time is elapsedRealtime-based (immune to sleep and wall-clock changes); the end is
- * scheduled with setAlarmClock at wall time `now + remaining`, re-derived from elapsedRealtime on every change
- * and on TIME_SET. The wall-clock end is persisted too, so a reboot (which resets elapsedRealtime) is survived:
- * an end that passed while the device was off rings once on boot.
+ * Several countdown timers at once (up to [TimerBook.MAX_TIMERS]). Each is elapsedRealtime-based (immune to sleep
+ * and wall-clock changes) and has its own exact setAlarmClock entry at wall time `now + remaining`, re-derived from
+ * elapsedRealtime on every change and on TIME_SET, plus its own ongoing notification. Wall-clock ends are
+ * persisted too, so a reboot (which resets elapsedRealtime) is survived: an end that passed while the device was
+ * off rings once on boot. Timers ending together ring together.
  *
- * Every change keeps three things consistent: the persisted state, the scheduled alarm, the ongoing notification.
+ * The state logic lives in the pure [TimerBook]; this object persists it (device-protected, atomic), keeps the
+ * alarms and notifications consistent with it, and mirrors it into [SceneBus.timers] / [SceneBus.timer].
  * Main thread only.
  */
 object TimerController {
     private const val FILE = "timer.json"
 
+    private val _timers = MutableStateFlow<List<TimerSnapshot>>(emptyList())
+    /** Every timer, in creation order. */
+    val timers: StateFlow<List<TimerSnapshot>> = _timers.asStateFlow()
+
+    private val _focusedId = MutableStateFlow(0)
+    /** The timer the hero shows, 0 = none. */
+    val focusedId: StateFlow<Int> = _focusedId.asStateFlow()
+
     private val _state = MutableStateFlow(TimerSnapshot())
+    /** The focused timer (compat with the single-timer API). */
     val state: StateFlow<TimerSnapshot> = _state.asStateFlow()
 
     private lateinit var app: Context
     private lateinit var store: JsonFile
     @Volatile private var initialized = false
 
-    /** Wall-clock end while RUNNING (for notifications, AlarmManager and reboots), 0 otherwise. */
-    private var endWall = 0L
+    private var book = TimerBook()
+    /** id -> wall-clock end of each RUNNING timer (AlarmManager, notifications, reboots). */
+    private val endWalls = HashMap<Int, Long>()
 
+    // ---- public API ----
+
+    /** Adds a timer (running if [start] and [durationMs] > 0) and focuses it. Returns its id, 0 if 8 exist already. */
+    fun create(durationMs: Long, label: String = "", start: Boolean = true): Int {
+        if (!initialized) return 0
+        val (next, id) = book.create(durationMs, label, start, now())
+        if (id != 0) commit(next)
+        return id
+    }
+
+    /** Compat: starts the focused IDLE timer with [durationMs]; otherwise creates a new running timer. */
     fun start(durationMs: Long) {
-        if (durationMs <= 0L || !initialized) return
-        val wasRinging = _state.value.state == State.RINGING
-        apply(TimerSnapshot(State.RUNNING, durationMs, SystemClock.elapsedRealtime() + durationMs, 0L))
-        if (wasRinging) RingService.endTimerQuietly()
-    }
-
-    fun pause() {
-        val s = _state.value
-        if (s.state != State.RUNNING) return
-        val left = s.remainingAt(SystemClock.elapsedRealtime())
-        apply(TimerSnapshot(State.PAUSED, s.durationMs, 0L, left))
-    }
-
-    fun resume() {
-        val s = _state.value
-        if (s.state != State.PAUSED) return
-        if (s.remainingMs <= 0L) { reset(); return }
-        apply(TimerSnapshot(State.RUNNING, s.durationMs, SystemClock.elapsedRealtime() + s.remainingMs, 0L))
-    }
-
-    /** Back to IDLE, keeping the duration as the preset. Also silences a ringing timer. */
-    fun reset() {
-        val s = _state.value
         if (!initialized) return
-        apply(TimerSnapshot(State.IDLE, s.durationMs, 0L, 0L))
-        if (s.state == State.RINGING) RingService.endTimerQuietly()
+        val (next, id) = book.start(durationMs, now())
+        if (id != 0) commit(next)
+    }
+
+    fun focus(id: Int) {
+        if (initialized) commit(book.focus(id))
+    }
+
+    fun pause(id: Int = focusedId.value) {
+        if (initialized) commit(book.pause(id, now()))
+    }
+
+    fun resume(id: Int = focusedId.value) {
+        if (initialized) commit(book.resume(id, now()))
+    }
+
+    /** Back to IDLE, keeping its duration as the preset. Also silences it if it is ringing. */
+    fun reset(id: Int = focusedId.value) {
+        if (!initialized) return
+        val wasRinging = book[id]?.state == State.RINGING
+        commit(book.reset(id))
+        if (wasRinging) RingService.endTimerQuietly(id)
     }
 
     /**
-     * Adds (or with a negative value removes) time. RUNNING/PAUSED: extends the remaining time and the duration.
-     * IDLE: changes the preset. RINGING: silences it and restarts with [ms] ("+1 min").
+     * Adds (negative: removes) time. RUNNING/PAUSED: extends remaining time and duration. IDLE: changes the preset.
+     * RINGING: silences it and restarts it for [ms] ("+1 min").
      */
-    fun addMs(ms: Long) {
-        val s = _state.value
+    fun addMs(ms: Long, id: Int = focusedId.value) {
         if (!initialized) return
-        val now = SystemClock.elapsedRealtime()
-        when (s.state) {
-            State.RUNNING -> {
-                val left = (s.endElapsed - now + ms).coerceAtLeast(0L)
-                apply(s.copy(endElapsed = now + left, durationMs = (s.durationMs + ms).coerceAtLeast(left)))
-            }
-            State.PAUSED -> {
-                val left = (s.remainingMs + ms).coerceAtLeast(0L)
-                apply(s.copy(remainingMs = left, durationMs = (s.durationMs + ms).coerceAtLeast(left)))
-            }
-            State.IDLE -> apply(s.copy(durationMs = (s.durationMs + ms).coerceAtLeast(0L)))
-            State.RINGING -> {
-                if (ms <= 0L) return
-                apply(TimerSnapshot(State.RUNNING, ms, now + ms, 0L))
-                RingService.endTimerQuietly()
-            }
-        }
+        val wasRinging = book[id]?.state == State.RINGING
+        commit(book.addMs(id, ms, now()))
+        if (wasRinging && book[id]?.state != State.RINGING) RingService.endTimerQuietly(id)
+    }
+
+    /** Deletes a timer (silencing it if ringing). Removing the last one leaves a fresh IDLE timer with its duration. */
+    fun remove(id: Int) {
+        if (!initialized) return
+        val wasRinging = book[id]?.state == State.RINGING
+        commit(book.remove(id))
+        if (wasRinging) RingService.endTimerQuietly(id)
+    }
+
+    fun rename(id: Int, label: String) {
+        if (initialized) commit(book.rename(id, label))
     }
 
     // ---- package-internal ----
@@ -98,98 +116,191 @@ object TimerController {
         restore()
     }
 
+    internal fun get(id: Int): TimerSnapshot? = book[id]
+
     /**
-     * The timer's AlarmManager entry fired. Rings only if the timer is still RUNNING and actually at its end, so a
-     * stale or duplicate delivery can never ring twice (RINGING is persisted before the sound starts).
+     * A timer's AlarmManager entry fired. Every RUNNING timer at its end starts ringing (so timers ending together
+     * ring as one); a stale or duplicate delivery finds nothing due and never rings twice (RINGING is persisted
+     * before the sound starts). Anything not yet due is simply re-armed.
      */
     internal fun onFired(context: Context) {
-        val s = _state.value
-        if (s.state != State.RUNNING) {
-            Log.i(TAG, "timer alarm ignored in state ${s.state}")
-            return
-        }
-        val left = s.endElapsed - SystemClock.elapsedRealtime()
-        if (left > AlarmMath.EARLY_TOLERANCE_MS) {
-            apply(s) // early or stale (time was added): re-arm at the right moment
-            return
-        }
-        apply(s.copy(state = State.RINGING))
-        RingService.ringTimer(context)
-    }
-
-    /** The ring session for the timer ended (dismissed or timed out). */
-    internal fun onRingEnded() {
-        val s = _state.value
-        if (s.state == State.RINGING) apply(TimerSnapshot(State.IDLE, s.durationMs, 0L, 0L))
-    }
-
-    /** TIME_SET and friends: the wall-clock end must be re-derived from elapsedRealtime. */
-    internal fun reschedule() {
         if (!initialized) return
-        val s = _state.value
-        if (s.state == State.RUNNING || s.state == State.PAUSED) apply(s)
+        val (next, due) = book.fire(now())
+        if (due.isEmpty()) {
+            Log.i(TAG, "timer alarm fired with nothing due; re-arming")
+            commit(book, force = true)
+            return
+        }
+        commit(next)
+        RingService.ringTimers(context, due.toIntArray())
     }
 
-    private fun apply(next: TimerSnapshot) {
+    /** The ring screen / notification dismissed these finished timers: removed, or reset if it is the only one. */
+    internal fun dismissRung(ids: List<Int>) {
+        if (initialized) commit(book.dismissRung(ids))
+    }
+
+    /** "+1 min" on finished timers: they run again for [ms]. */
+    internal fun restartRung(ids: List<Int>, ms: Long) {
+        if (initialized) commit(book.restartRung(ids, ms, now()))
+    }
+
+    /** Finished timers that rang unanswered (or were interrupted) go back to IDLE; reported as missed if asked. */
+    internal fun silenceRung(ids: List<Int>, missed: Boolean) {
+        if (!initialized) return
+        val rung = ids.mapNotNull { book[it] }.filter { it.state == State.RINGING }
+        commit(book.silenceRung(ids))
+        if (missed) for (t in rung) Notifications.postMissedTimer(app, t)
+    }
+
+    /** TIME_SET and friends: every wall-clock end is re-derived from elapsedRealtime and re-armed. */
+    internal fun reschedule() {
+        if (initialized) commit(book, force = true)
+    }
+
+    // ---- internals ----
+
+    private fun now() = SystemClock.elapsedRealtime()
+
+    /**
+     * Makes [next] current: publish, persist, then bring each changed timer's alarm and notification in line
+     * ([force]: every timer, e.g. after a wall-clock change).
+     */
+    private fun commit(next: TimerBook, force: Boolean = false) {
+        val prev = book
+        book = next
         val nowE = SystemClock.elapsedRealtime()
         val nowW = System.currentTimeMillis()
-        endWall = if (next.state == State.RUNNING) nowW + (next.endElapsed - nowE) else 0L
-        _state.value = next
-        SceneBus.timer = next
-        save(next, nowE)
-        try {
-            if (next.state == State.RUNNING) {
-                // A past end (reboot catch-up) fires immediately, through the alarm path (FGS-start exemption).
-                AlarmScheduler.scheduleTimer(app, maxOf(endWall, nowW + 250L))
-            } else {
-                AlarmScheduler.cancelTimer(app)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "timer scheduling failed", e)
+        val prevById = prev.timers.associateBy { it.id }
+        val changed = next.timers.filter { force || prevById[it.id] != it || (it.state == State.RUNNING && it.id !in endWalls) }
+        for (t in changed) {
+            if (t.state == State.RUNNING) endWalls[t.id] = nowW + (t.endElapsed - nowE) else endWalls.remove(t.id)
         }
-        Notifications.updateTimer(app, next, endWall)
+        val ids = next.timers.mapTo(HashSet()) { it.id }
+        endWalls.keys.retainAll(ids)
+
+        publish()
+        save(nowE)
+
+        for (t in changed) {
+            try {
+                if (t.state == State.RUNNING) {
+                    // A past end (reboot catch-up) fires immediately, through the alarm path (FGS-start exemption).
+                    AlarmScheduler.scheduleTimer(app, t.id, maxOf(endWalls[t.id] ?: nowW, nowW + 250L))
+                } else {
+                    AlarmScheduler.cancelTimer(app, t.id)
+                }
+            } catch (e: Exception) {
+                Log.e(TAG, "timer ${t.id} scheduling failed", e)
+            }
+            Notifications.updateTimer(app, t, endWalls[t.id] ?: 0L)
+        }
+        for (old in prev.timers) {
+            if (old.id in ids) continue
+            try { AlarmScheduler.cancelTimer(app, old.id) } catch (_: Exception) { }
+            Notifications.cancelTimer(app, old.id)
+        }
+        Notifications.updateTimerSummary(app, next.timers)
     }
 
-    private fun save(s: TimerSnapshot, nowElapsed: Long) {
+    private fun publish() {
+        val list = book.timers
+        val focused = book.focused ?: TimerSnapshot()
+        _timers.value = list
+        _focusedId.value = book.focused?.id ?: 0
+        _state.value = focused
+        SceneBus.timers = list
+        SceneBus.timer = focused
+    }
+
+    private fun save(nowElapsed: Long) {
+        val arr = JSONArray()
+        for (t in book.timers) {
+            arr.put(
+                JSONObject()
+                    .put("id", t.id)
+                    .put("label", t.label)
+                    .put("state", t.state.name)
+                    .put("duration", t.durationMs)
+                    .put("endElapsed", t.endElapsed)
+                    .put("remaining", t.remainingMs)
+                    .put("endWall", endWalls[t.id] ?: 0L),
+            )
+        }
         store.write(
             JSONObject()
-                .put("state", s.state.name)
-                .put("duration", s.durationMs)
-                .put("endElapsed", s.endElapsed)
-                .put("remaining", s.remainingMs)
-                .put("endWall", endWall)
+                .put("v", 2)
+                .put("timers", arr)
+                .put("focused", book.focusedId)
+                .put("nextId", book.nextId)
+                .put("lastDuration", book.lastDurationMs)
                 .put("boot", Boot.count(app))
                 .put("savedElapsed", nowElapsed),
         )
     }
 
     private fun restore() {
+        // The single-timer build used one alarm and one untagged notification: retire both.
+        try { AlarmScheduler.cancelLegacyTimer(app) } catch (_: Exception) { }
+        Notifications.cancelLegacyTimer(app)
+
         val o = store.read()
-        if (o == null) {
-            SceneBus.timer = _state.value
-            return
-        }
-        val state = State.entries.firstOrNull { it.name == o.optString("state") } ?: State.IDLE
-        val duration = o.optLong("duration", 0L).coerceAtLeast(0L)
-        val savedEndElapsed = o.optLong("endElapsed", 0L)
-        val remaining = o.optLong("remaining", 0L).coerceAtLeast(0L)
-        val savedEndWall = o.optLong("endWall", 0L)
-        val sameBoot = Boot.isSameBoot(app, o.optInt("boot", -1), o.optLong("savedElapsed", Long.MAX_VALUE))
+        val sameBoot = o != null &&
+            Boot.isSameBoot(app, o.optInt("boot", -1), o.optLong("savedElapsed", Long.MAX_VALUE))
         val nowE = SystemClock.elapsedRealtime()
         val nowW = System.currentTimeMillis()
-        when (state) {
-            State.IDLE -> apply(TimerSnapshot(State.IDLE, duration, 0L, 0L))
-            State.PAUSED -> apply(TimerSnapshot(State.PAUSED, duration, 0L, remaining))
-            State.RUNNING -> {
-                val end = if (sameBoot) savedEndElapsed else nowE + (savedEndWall - nowW).coerceAtLeast(0L)
-                // apply() re-arms the alarm; an end already passed fires at once and rings exactly once.
-                apply(TimerSnapshot(State.RUNNING, duration, end, 0L))
-            }
-            State.RINGING -> {
-                // A previous process died while this timer rang: it already rang, so never ring it again.
-                apply(TimerSnapshot(State.IDLE, duration, 0L, 0L))
-                Notifications.postMissedTimer(app, duration)
+        val missed = ArrayList<TimerSnapshot>()
+
+        fun revive(t: JSONObject, fallbackId: Int): TimerSnapshot {
+            val id = t.optInt("id", fallbackId).coerceIn(1, TimerBook.MAX_ID)
+            val label = t.optString("label", "")
+            val state = State.entries.firstOrNull { it.name == t.optString("state") } ?: State.IDLE
+            val duration = t.optLong("duration", 0L).coerceAtLeast(0L)
+            val remaining = t.optLong("remaining", 0L).coerceAtLeast(0L)
+            return when (state) {
+                State.IDLE -> TimerSnapshot(id, label, State.IDLE, duration, 0L, 0L)
+                State.PAUSED -> TimerSnapshot(id, label, State.PAUSED, duration, 0L, remaining)
+                State.RUNNING -> {
+                    val end = if (sameBoot) t.optLong("endElapsed", nowE)
+                    else nowE + (t.optLong("endWall", nowW) - nowW).coerceAtLeast(0L)
+                    // commit() re-arms it; an end already passed fires at once and rings exactly once.
+                    TimerSnapshot(id, label, State.RUNNING, duration, end, 0L)
+                }
+                State.RINGING -> {
+                    // A previous process died while this rang: it already rang, so never ring it again.
+                    val idle = TimerSnapshot(id, label, State.IDLE, duration, 0L, 0L)
+                    missed += idle
+                    idle
+                }
             }
         }
+
+        val restored: TimerBook = when {
+            o == null -> TimerBook()
+            o.has("timers") -> {
+                val arr = o.optJSONArray("timers") ?: JSONArray()
+                val list = ArrayList<TimerSnapshot>()
+                for (i in 0 until arr.length()) {
+                    val t = arr.optJSONObject(i) ?: continue
+                    val snap = revive(t, i + 1)
+                    if (list.none { it.id == snap.id }) list += snap
+                }
+                TimerBook(
+                    timers = list,
+                    focusedId = o.optInt("focused", 0),
+                    nextId = o.optInt("nextId", 1),
+                    lastDurationMs = o.optLong("lastDuration", 0L),
+                )
+            }
+            else -> {
+                // Migrate the single-timer format: its fields sat at the top level.
+                val t = revive(o, 1)
+                TimerBook(timers = listOf(t), focusedId = t.id, nextId = 2, lastDurationMs = t.durationMs)
+            }
+        }
+        book = TimerBook() // so commit() treats every timer as changed: alarms and notifications re-armed
+        endWalls.clear()
+        commit(restored.settled())
+        for (t in missed) Notifications.postMissedTimer(app, t)
     }
 }

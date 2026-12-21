@@ -23,6 +23,15 @@ object Format {
         return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, s, cs) else "%02d:%02d.%02d".format(m, s, cs)
     }
 
+    /** Countdown text, rounded up to the second: "4:59", "1:02:03". */
+    fun countdown(ms: Long): String {
+        val t = ((ms.coerceAtLeast(0L) + 999L) / 1000L)
+        val h = t / 3600
+        val m = (t % 3600) / 60
+        val s = t % 60
+        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    }
+
     /** Signed lap delta: "+0.42", "−1.07", "+1:02.3". */
     fun delta(ms: Long): String {
         val sign = if (ms < 0) "\u2212" else "+"

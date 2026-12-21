@@ -6,6 +6,7 @@ activityCompose = "1.13.0"
 lifecycle = "2.11.1"
 coroutines = "1.11.0"
 junit = "4.13.2"
+orgJson = "20240303"
 
 [libraries]
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "composeBom" }
@@ -15,6 +16,7 @@ activity-compose = { group = "androidx.activity", name = "activity-compose", ver
 lifecycle-runtime-compose = { group = "androidx.lifecycle", name = "lifecycle-runtime-compose", version.ref = "lifecycle" }
 coroutines-android = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-android", version.ref = "coroutines" }
 junit = { group = "junit", name = "junit", version.ref = "junit" }
+org-json = { group = "org.json", name = "json", version.ref = "orgJson" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

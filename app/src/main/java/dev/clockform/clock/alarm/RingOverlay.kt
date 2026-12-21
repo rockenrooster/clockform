@@ -55,6 +55,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.changedToDownIgnoreConsumed
 import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
@@ -98,9 +99,21 @@ private const val HOLD_MS = 1_400
 /** What the overlay asks the scene to keep clear, in surface pixels. */
 internal data class RingInsets(val top: Float, val bottom: Float, val right: Float)
 
-/** Soft shadow that keeps light text legible over bright scene art. */
-private val TextShadow = Shadow(color = Color.Black.copy(alpha = 0.75f), offset = Offset(0f, 2f), blurRadius = 12f)
-private val Scrim = Color.Black
+/**
+ * Legibility follows the palette's ink: light ink (dark worlds) gets a dark shadow over a dark scrim; dark ink
+ * (light worlds such as Prism) gets a soft light halo over a light scrim, so text never sits pale on pale.
+ */
+private class RingLook(ink: Color) {
+    val darkInk = ink.luminance() < 0.5f
+    val shadow = if (darkInk) {
+        Shadow(color = Color.White.copy(alpha = 0.9f), offset = Offset.Zero, blurRadius = 14f)
+    } else {
+        Shadow(color = Color.Black.copy(alpha = 0.75f), offset = Offset(0f, 2f), blurRadius = 12f)
+    }
+    val scrim = if (darkInk) Color.White else Color.Black
+    /** Resting alpha of secondary text (labels, caption, hint). */
+    val secondary = if (darkInk) 0.88f else 0.78f
+}
 
 /**
  * The ring screen's controls: the alarm's label with its voice (or snooze count) above, and one glowing glass
@@ -123,6 +136,8 @@ internal fun RingOverlay(
     val inkDim = Color(palette.inkDim)
     val accent = Color(palette.accent)
     val family = remember(fontFamily) { FontFamily(Typeface.create(fontFamily, Typeface.NORMAL)) }
+    val look = remember(palette.ink) { RingLook(ink) }
+    val scrim = look.scrim
     val reportInsets by rememberUpdatedState(onInsets)
 
     var revealed by remember(session.token) { mutableStateOf(false) }
@@ -177,6 +192,7 @@ internal fun RingOverlay(
                 glassEdge = Color(palette.glassEdge),
                 family = family,
                 motion = motion.coerceIn(0f, 1f),
+                look = look,
                 onCommit = onCommit,
             )
         }
@@ -194,9 +210,9 @@ internal fun RingOverlay(
                     .alpha(appear)
                     .background(
                         Brush.horizontalGradient(
-                            0f to Scrim.copy(alpha = 0f),
-                            0.28f to Scrim.copy(alpha = 0.42f),
-                            1f to Scrim.copy(alpha = 0.68f),
+                            0f to scrim.copy(alpha = 0f),
+                            0.28f to scrim.copy(alpha = 0.42f),
+                            1f to scrim.copy(alpha = 0.68f),
                         ),
                     )
                     .safeDrawingPadding()
@@ -204,19 +220,19 @@ internal fun RingOverlay(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.SpaceBetween,
             ) {
-                Heading(caption, session.title, ink, family, Modifier.fillMaxWidth())
+                Heading(caption, session.title, ink, family, look, Modifier.fillMaxWidth())
                 track(Modifier.fillMaxWidth())
             }
         } else {
             var topInset by remember { mutableFloatStateOf(0f) }
             var bottomInset by remember { mutableFloatStateOf(0f) }
             Heading(
-                caption, session.title, ink, family,
+                caption, session.title, ink, family, look,
                 Modifier
                     .align(Alignment.TopCenter)
                     .fillMaxWidth()
                     .alpha(appear)
-                    .background(Brush.verticalGradient(0f to Scrim.copy(alpha = 0.38f), 1f to Scrim.copy(alpha = 0f)))
+                    .background(Brush.verticalGradient(0f to scrim.copy(alpha = 0.38f), 1f to scrim.copy(alpha = 0f)))
                     .safeDrawingPadding()
                     .padding(start = 32.dp, end = 32.dp, top = 28.dp, bottom = 36.dp)
                     .onGloballyPositioned { c ->
@@ -231,9 +247,9 @@ internal fun RingOverlay(
                     .alpha(appear)
                     .background(
                         Brush.verticalGradient(
-                            0f to Scrim.copy(alpha = 0f),
-                            0.35f to Scrim.copy(alpha = 0.45f),
-                            1f to Scrim.copy(alpha = 0.7f),
+                            0f to scrim.copy(alpha = 0f),
+                            0.35f to scrim.copy(alpha = 0.45f),
+                            1f to scrim.copy(alpha = 0.7f),
                         ),
                     )
                     .safeDrawingPadding()
@@ -253,13 +269,13 @@ internal fun RingOverlay(
 }
 
 @Composable
-private fun Heading(caption: String, title: String, ink: Color, family: FontFamily, modifier: Modifier) {
+private fun Heading(caption: String, title: String, ink: Color, family: FontFamily, look: RingLook, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         BasicText(
             text = caption,
             style = TextStyle(
-                color = ink.copy(alpha = ink.alpha * 0.8f), fontSize = 13.sp, letterSpacing = 0.3.em,
-                fontFamily = family, textAlign = TextAlign.Center, shadow = TextShadow,
+                color = ink.copy(alpha = ink.alpha * look.secondary), fontSize = 13.sp, letterSpacing = 0.3.em,
+                fontFamily = family, textAlign = TextAlign.Center, shadow = look.shadow,
             ),
         )
         Spacer(Modifier.height(8.dp))
@@ -268,7 +284,7 @@ private fun Heading(caption: String, title: String, ink: Color, family: FontFami
             maxLines = 2,
             style = TextStyle(
                 color = ink, fontSize = 28.sp, fontWeight = FontWeight.Light, letterSpacing = 0.04.em,
-                fontFamily = family, textAlign = TextAlign.Center, shadow = TextShadow,
+                fontFamily = family, textAlign = TextAlign.Center, shadow = look.shadow,
             ),
         )
     }
@@ -286,6 +302,7 @@ private fun SlideTrack(
     glassEdge: Color,
     family: FontFamily,
     motion: Float,
+    look: RingLook,
     onCommit: (RingAction) -> Unit,
 ) {
     val scope = rememberCoroutineScope()
@@ -323,8 +340,8 @@ private fun SlideTrack(
     val leftLabel = if (isTimer) stringResource(R.string.action_add_minute) else stringResource(R.string.ring_snooze_label, RingService.SNOOZE_MINUTES)
     val rightLabel = if (isTimer) stringResource(R.string.action_stop) else stringResource(R.string.action_dismiss)
     val hint = if (isTimer) stringResource(R.string.ring_hint_timer) else stringResource(R.string.ring_hint_alarm)
-    val labelStyle = TextStyle(fontSize = 14.sp, letterSpacing = 0.16.em, fontFamily = family, shadow = TextShadow)
-    val labelRest = ink.copy(alpha = ink.alpha * 0.72f)
+    val labelStyle = TextStyle(fontSize = 14.sp, letterSpacing = 0.16.em, fontFamily = family, shadow = look.shadow)
+    val labelRest = ink.copy(alpha = ink.alpha * look.secondary)
 
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
@@ -401,15 +418,15 @@ private fun SlideTrack(
                 },
         ) {
             Canvas(Modifier.fillMaxSize()) {
-                drawTrack(drag, hold.value, breath, motion, ink, inkDim, accent, glass, glassEdge)
+                drawTrack(drag, hold.value, breath, motion, ink, inkDim, accent, glass, glassEdge, look.darkInk)
             }
         }
         Spacer(Modifier.height(14.dp))
         BasicText(
             hint,
             style = TextStyle(
-                color = ink.copy(alpha = ink.alpha * 0.85f), fontSize = 14.sp, letterSpacing = 0.04.em,
-                fontFamily = family, textAlign = TextAlign.Center, shadow = TextShadow,
+                color = ink.copy(alpha = ink.alpha * maxOf(look.secondary, 0.85f)), fontSize = 14.sp, letterSpacing = 0.04.em,
+                fontFamily = family, textAlign = TextAlign.Center, shadow = look.shadow,
             ),
         )
     }
@@ -418,6 +435,8 @@ private fun SlideTrack(
 private fun DrawScope.drawTrack(
     drag: Float, hold: Float, breath: Float, motion: Float,
     ink: Color, inkDim: Color, accent: Color, glass: Color, glassEdge: Color,
+    /** Light world: the pale glass needs an ink hairline to read against a light scrim. */
+    outlineWithInk: Boolean,
 ) {
     val w = size.width
     val h = size.height
@@ -444,6 +463,9 @@ private fun DrawScope.drawTrack(
         )
     }
     drawRoundRect(color = glassEdge, size = Size(w, h), cornerRadius = corner, style = Stroke(width = 1.dp.toPx()))
+    if (outlineWithInk) {
+        drawRoundRect(color = ink.copy(alpha = 0.22f), size = Size(w, h), cornerRadius = corner, style = Stroke(width = 1.dp.toPx()))
+    }
 
     // Chevrons drifting outward from the orb, fading as it is pulled.
     val rest = 1f - abs(drag)

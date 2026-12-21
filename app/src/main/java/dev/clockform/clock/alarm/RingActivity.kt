@@ -47,6 +47,10 @@ class RingActivity : ComponentActivity() {
         /** True from a successful onCreate until onDestroy (main thread): the ring screen exists. */
         @Volatile internal var active = false
             private set
+
+        /** True between onStart and onStop: the ring screen is what the user sees. */
+        @Volatile internal var visible = false
+            private set
     }
 
     /** What the user chose, kept while the scene's burst plays out before finishing. */
@@ -108,6 +112,18 @@ class RingActivity : ComponentActivity() {
         super.onNewIntent(intent)
         setIntent(intent)
         startFromFallback(intent)
+    }
+
+    override fun onStart() {
+        super.onStart()
+        visible = true
+        RingService.instance?.onRingScreenVisible(true)
+    }
+
+    override fun onStop() {
+        visible = false
+        RingService.instance?.onRingScreenVisible(false)
+        super.onStop()
     }
 
     override fun onResume() {

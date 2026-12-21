@@ -88,13 +88,13 @@ vec3 starLayer(vec2 x, float cells, float seed, float fw, float gain, float twk)
     vec2 f = fract(g) - 0.5;
     vec3 h = hash33(vec3(id, seed * 13.1));
     vec2 dv = f - (h.xy - 0.5) * 0.6;
-    float s0 = 0.7 * gPx * cells;
-    float s = max(s0, 0.6 * fw * cells);
+    float s0 = 0.5 * gPx * cells;                       // tight points: PSF sigma ~0.5 px
+    float s = max(s0, 0.5 * fw * cells);
     float k = s0 / s;
     float m = h.z;
-    float b = gain * (0.035 + 2.2 * pow(m, 14.0)) * step(0.3, m);
+    float b = gain * (0.05 + 3.4 * pow(m, 14.0)) * step(0.3, m);
     float core = exp(-dot(dv, dv) / (2.0 * s * s)) * k * k;
-    float halo = exp(-length(dv) / (s * 4.0 + 0.04)) * 0.05 * step(0.93, m) * k;
+    float halo = exp(-length(dv) / (s * 3.0 + 0.015)) * 0.02 * step(0.95, m) * k;
     float tw = 1.0 + twk * sin(gTime * (1.7 + 4.0 * h.x) + h.y * 40.0);
     vec3 c = mix(mix(vec3(1.0, 0.62, 0.38), vec3(1.0, 0.95, 0.9), sat(h.y * 2.2)), vec3(0.62, 0.75, 1.0), sat(h.y * 2.2 - 1.2));
     return c * b * tw * (core + halo);
@@ -105,7 +105,7 @@ vec3 youngStar(vec2 x, vec2 c, vec3 col, float I) {
     vec2 v = x - c;
     float r = length(v);
     float core = exp(-r * r / sq(1.6 * gPx));
-    float halo = exp(-r / 0.035) * 0.22;
+    float halo = exp(-r / 0.025) * 0.12;
     vec2 vr = rot(0.26) * v;
     float w = 0.8 * gPx;
     float spikes = exp(-abs(vr.x) / w) * exp(-abs(vr.y) / 0.11) + exp(-abs(vr.y) / w) * exp(-abs(vr.x) / 0.11);
@@ -134,12 +134,12 @@ vec2 nebFbm(vec3 q, float detail) {
 // ---- accretion disc -----------------------------------------------------------------------------------------------
 
 float discNoise(float rho, float a) {
-    vec3 c = vec3(cos(a) * 2.4, sin(a) * 2.4, rho * 26.0);
+    vec3 c = vec3(cos(a) * 2.4, sin(a) * 2.4, rho * 38.0);
     float n = nz3(c).r;
 #if DISC_OCT > 1
-    n = n * 0.62 + nz3(c * vec3(2.3, 2.3, 2.1) + vec3(7.0, 3.0, 1.0)).g * 0.38;
+    n = n * 0.58 + nz3(c * vec3(2.3, 2.3, 2.6) + vec3(7.0, 3.0, 1.0)).g * 0.42;
 #endif
-    return n;
+    return smoothstep(0.28, 0.78, n);                    // sharpen into distinct filaments and gaps
 }
 
 /** Disc radiance at disc-plane coords (y = far side). rgb HDR, a = opacity. Doppler beaming, blackbody profile. */
@@ -153,7 +153,7 @@ vec4 discLight(vec2 dpl) {
 #if QUALITY >= 2
     n = mix(n, discNoise(rho, phi - gRotOut), smoothstep(gRin * 1.5, gRout * 0.8, rho));
 #endif
-    float streak = 0.2 + 1.7 * n * n;
+    float streak = 0.1 + 1.9 * n * n;
     // Relativistic beaming: the right ansa approaches us (clockwise flow), the left recedes.
     float beta = min(0.62, 0.58 / sqrt(x));
     float vlos = beta * gSinI * dpl.x / max(rho, 1e-4);
@@ -351,7 +351,7 @@ void main() {
     vec3 colFar = mix(vec3(0.10, 0.70, 0.86), vec3(0.45, 0.22, 1.0), smoothstep(0.3, 0.7, low.b));    // OIII / violet
 
     // Lights in the volume.
-    vec3 amb = vec3(0.09, 0.09, 0.115) * (1.0 + 0.7 * E);
+    vec3 amb = vec3(0.07, 0.07, 0.09) * (1.0 + 0.7 * E);
     vec3 bhL = vec3(1.0, 0.68, 0.42) * (discAmt * 1.1 * hasBH) + vec3(0.8, 0.85, 1.0) * novaI * 5.0 * exp(-bAge * 0.5);
     float dbh2 = dot(ds, ds);
     vec2 ys1 = X0 - bandDir * 1.05 + bandN * 0.10;
@@ -399,8 +399,8 @@ void main() {
         vec2 f = nebFbm(pos * vec3(1.35, 1.35, 1.0) + vec3(11.0, 4.0, 0.0), detail);
         float zc = z - 0.5;
         float zp = 1.0 - zc * zc * 2.0;
-        float dens = pow(sat((f.r - 0.46) * 3.4), 1.4) * shape * zp;
-        float dust = sat((f.g - 0.53) * 4.0) * dustShape * zp;
+        float dens = pow(sat((f.r - 0.47) * 4.0), 1.6) * shape * zp;
+        float dust = sat((f.g - 0.53) * 5.0) * dustShape * zp;
         vec3 li = amb
             + bhL / (1.0 + 16.0 * (dbh2 + zc * zc))
             + sunL / (1.0 + 2.5 * (dsun2 + sq(z - 0.15)))
@@ -423,8 +423,8 @@ void main() {
             a *= 0.5;
         }
         s /= NEB_AMP;
-        float dens = pow(sat((s.r - 0.46) * 3.4), 1.4) * shape;
-        float dust = sat((s.g - 0.53) * 4.0) * dustShape;
+        float dens = pow(sat((s.r - 0.47) * 4.0), 1.6) * shape;
+        float dust = sat((s.g - 0.53) * 5.0) * dustShape;
         vec3 li = amb + bhL / (1.0 + 16.0 * dbh2) + sunL / (1.0 + 2.5 * (dsun2 + 0.12)) + beamL
             + yc1 / (1.0 + 60.0 * yd2.x) + yc2 / (1.0 + 60.0 * yd2.y) + yc3 / (1.0 + 60.0 * yd2.z);
         neb = (mix(colNear, colFar, s.b) * dens + vec3(0.55, 0.42, 0.34) * dust * 0.12) * li * 0.9;
@@ -432,7 +432,11 @@ void main() {
     }
 #endif
 
-    vec3 col = vec3(0.0025, 0.003, 0.008) + stars * T + neb;
+    // Clear the gas from behind the hero numerals (less fog, more contrast); stars stay.
+    vec2 heroHalf = uHero.z > 0.0 ? uHero.zw * gPx : vec2(0.6, 0.25);
+    vec2 hbox = max(abs(p - hero) - heroHalf, 0.0);
+    neb *= 1.0 - 0.6 * exp(-length(hbox) / 0.22);
+    vec3 col = vec3(0.0012, 0.0015, 0.0042) + stars * T + neb;
     col += (youngStar(Xp, ys1, yc1, 2.2) + youngStar(Xp, ys2, yc2, 1.6) + youngStar(Xp, ys3, yc3, 2.6)) * sqrt(T) * (1.0 - 0.5 * veil);
     col += vec3(0.05, 0.03, 0.02) * ringS;                                     // dawn sky glow
 
@@ -572,30 +576,37 @@ void main() {
     // ---- numerals: incandescent plasma ----
     vec3 accent = wC * vec3(0.62, 0.3, 1.0) + wA * vec3(1.0, 0.5, 0.28)
                 + wT * mix(vec3(0.3, 0.62, 1.0), vec3(1.0, 0.28, 0.16), urg) + wS * vec3(0.28, 0.85, 1.0);
-    float fill = fillAA(td);
+    // Razor edge: AA over ~0.8 of the actual screen-space SDF slope (fwidth), not a fixed pixel.
+    float aaW = clamp(fwidth(td), 0.35, 1.5) * 0.8;
+    float fill = sat(0.5 - td / aaW);
     float depth = max(-td, 0.0);
     float ph = sat(ts.b);
     vec2 hp = heroSpace(frag);
     float flow = t * 0.6 * mot;
     vec4 pa = nz2(hp * 11.0 + vec2(ts.a * 41.0, -flow));
     vec4 pb = nz2(hp * 27.0 + vec2(flow * 0.7, ts.a * 13.0));
-    float plasma = 0.65 + 0.9 * pa.r * pb.g * 2.0;
-    float core = smoothstep(0.7, 2.6, depth);
-    vec3 sheath = mix(vec3(1.0, 0.56, 0.24), accent, 0.45) * 2.6 * plasma;
-    vec3 hot = vec3(1.0, 0.96, 0.92) * (6.0 + 3.0 * ph);
+    float plasma = 0.8 + 0.4 * pa.r * pb.g * 2.0;
+    // Hairline white-hot core from ~0.5 px inside the edge; the coloured sheath is only the outermost sliver.
+    float core = smoothstep(0.2, 1.1, depth);
+    vec3 sheath = mix(vec3(1.0, 0.62, 0.32), accent, 0.4) * 3.2 * plasma;
+    vec3 hot = vec3(1.0, 0.97, 0.94) * (8.0 + 3.0 * ph);
     vec3 numC = mix(sheath, hot, core) * fill;
-    float glow = exp(-max(td, 0.0) / (0.28 * spread)) * tFade * (1.0 - fill);
-    vec3 corona = accent * glow * (0.9 + 0.8 * E + 2.5 * ph) * (0.7 + 0.5 * pa.g);
-    float halo = exp(-max(td, 0.0) / (0.6 * spread)) * tFade;
-    col *= mix(1.0, 1.0 / (1.0 + 1.5 * luma(col)), halo);              // compress bright backdrop near the digits
-    col *= (1.0 - 0.9 * fill) * (1.0 - 0.45 * halo);
+    // Tight corona: ~1.5 px decay, low amplitude (well under 0.4 of the stroke energy).
+    float glow = exp(-max(td, 0.0) / max(1.4, 0.11 * spread)) * tFade * (1.0 - fill);
+    vec3 corona = accent * glow * (0.55 + 0.4 * E + 1.2 * ph) * (0.8 + 0.3 * pa.g);
+    // Dark moat: the backdrop is compressed and darkened around the strokes so the plasma pops in every mode.
+    float halo = exp(-max(td, 0.0) / (0.5 * spread)) * tFade;
+    col *= mix(1.0, 1.0 / (1.0 + 2.5 * luma(col)), halo);
+    col *= (1.0 - fill) * (1.0 - 0.65 * halo);
     col += (numC + corona) * (1.0 - 0.35 * veil);
 
-    // Secondary text: cool starlight with a faint accent glow.
-    float fill2 = fillAA(td2);
-    float glow2 = exp(-max(td2, 0.0) / (0.22 * spread)) * sat((spread - td2) / (0.35 * spread)) * (1.0 - fill2);
-    col *= (1.0 - 0.7 * fill2) * (1.0 - 0.3 * glow2);
-    col += vec3(0.86, 0.9, 1.0) * 1.35 * fill2 + accent * 0.25 * glow2;
+    // Secondary text: crisp cool starlight, a hairline of accent, a dark moat.
+    float fill2 = sat(0.5 - td2 / (clamp(fwidth(td2), 0.35, 1.5) * 0.8));
+    float near2 = sat((spread - td2) / (0.35 * spread));
+    float glow2 = exp(-max(td2, 0.0) / max(1.2, 0.08 * spread)) * near2 * (1.0 - fill2);
+    float halo2 = exp(-max(td2, 0.0) / (0.35 * spread)) * near2;
+    col *= (1.0 - fill2) * (1.0 - 0.55 * halo2);
+    col += vec3(0.88, 0.92, 1.0) * 1.5 * fill2 + accent * 0.18 * glow2;
 
     col *= 1.0 - 0.55 * veil;
     fragColor = vec4(max(col, vec3(0.0)), 1.0);

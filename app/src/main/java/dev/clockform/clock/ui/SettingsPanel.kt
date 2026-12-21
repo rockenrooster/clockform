@@ -77,7 +77,7 @@ private val FPS_CAPS = intArrayOf(0, 60, 30)
  * edge), its sections cascading in after it; the world recedes behind (SceneBus.veil).
  */
 @Composable
-fun SettingsPanelHost(open: Boolean, frame: Frame, onClose: () -> Unit) {
+fun SettingsPanelHost(open: Boolean, frame: Frame, onClose: () -> Unit, atUpdates: Boolean = false) {
     val m = LocalMotion.current
     val progress by animateFloatAsState(
         if (open) 1f else 0f,
@@ -97,7 +97,7 @@ fun SettingsPanelHost(open: Boolean, frame: Frame, onClose: () -> Unit) {
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
-            .drawBehind { drawRect(Color.Black.copy(alpha = 0.38f)) }
+            .drawBehind { drawRect(ui.scrim.copy(alpha = 0.38f)) }
             .pointerInput(open) { detectTapGestures { if (open) onClose() } },
     ) {
         Box(
@@ -114,7 +114,7 @@ fun SettingsPanelHost(open: Boolean, frame: Frame, onClose: () -> Unit) {
                 }
                 .drawBehind {
                     // A dark glass sheet with a lit leading edge; a bead of light runs down it as it opens.
-                    drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 0.55f), Color.Black.copy(alpha = 0.78f))))
+                    drawRect(Brush.horizontalGradient(listOf(ui.scrim.copy(alpha = 0.55f), ui.scrim.copy(alpha = 0.78f))))
                     drawRect(ui.glass)
                     drawLine(
                         Brush.verticalGradient(listOf(Color.Transparent, ui.accent.copy(alpha = 0.6f), Color.Transparent)),
@@ -132,19 +132,26 @@ fun SettingsPanelHost(open: Boolean, frame: Frame, onClose: () -> Unit) {
                 // Swallow taps inside the sheet so they don't close it.
                 .pointerInput(Unit) { detectTapGestures { } },
         ) {
-            ProvidePresence(present) { SettingsContent(frame, onClose, interactive = open) }
+            ProvidePresence(present) { SettingsContent(frame, onClose, interactive = open, atUpdates = atUpdates) }
         }
     }
 }
 
 @Composable
-private fun SettingsContent(frame: Frame, onClose: () -> Unit, interactive: Boolean) {
+private fun SettingsContent(frame: Frame, onClose: () -> Unit, interactive: Boolean, atUpdates: Boolean) {
     val ui = LocalUi.current
     val s by SettingsStore.state.collectAsState()
+    val scroll = rememberScrollState()
+    // Opened from the update pill: once the sheet has swung in, glide down to Updates (the last section).
+    LaunchedEffect(atUpdates) {
+        if (!atUpdates) return@LaunchedEffect
+        delay(420)
+        scroll.animateScrollTo(scroll.maxValue, spring(dampingRatio = 0.9f, stiffness = 120f))
+    }
     Column(
         Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scroll)
             .padding(top = frame.top + 8.dp, bottom = frame.bottom + 24.dp, end = frame.end + 12.dp, start = 12.dp),
     ) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp).cascade(0), verticalAlignment = Alignment.CenterVertically) {
@@ -222,6 +229,8 @@ private fun SettingsContent(frame: Frame, onClose: () -> Unit, interactive: Bool
             Modifier.cascade(14),
         )
 
+        UpdatesSection(index = 14)
+
         Spacer(Modifier.height(26.dp))
         RenderReadout()
     }
@@ -289,7 +298,7 @@ private fun ThemeCard(spec: ThemeSpec, selected: Boolean, modifier: Modifier = M
         Pressable(onClick, Modifier.width(164.dp).height(244.dp), label = spec.title, role = Role.RadioButton, fxRadius = 20.dp) { p ->
             Canvas(Modifier.matchParentSize()) {
                 val r = 20f * density
-                drawRoundRect(Color(0xFF05060A), cornerRadius = CornerRadius(r, r))
+                drawRoundRect(if (own.light) Color(0xFFF3F1EC) else Color(0xFF05060A), cornerRadius = CornerRadius(r, r))
                 // The emblem sits deeper than the glass: it slides against the tilt.
                 translate(-tiltX * 8f * density * m, -tiltY * 8f * density * m) {
                     drawEmblem(spec.id, own, glow, Size(size.width, size.height * 0.46f))
@@ -403,6 +412,59 @@ private fun DrawScope.drawEmblem(id: ThemeId, ui: Ui, glow: Float, area: Size) {
                 val x = c.x - R * 1.4f + (i * 37 % 100) / 100f * R * 2.8f
                 val y = c.y - R * 1.2f + (i * 53 % 100) / 100f * R * 2.2f
                 drawLine(ui.ink.copy(alpha = 0.45f), Offset(x, y), Offset(x - R * 0.04f, y + R * 0.22f), 0.9f * d, StrokeCap.Round)
+            }
+        }
+        ThemeId.PRISM -> {
+            // Daylight through a crystal: a white beam enters a prism and fans out as a spectrum.
+            val apex = Offset(c.x - R * 0.15f, c.y - R * 0.85f)
+            val left = Offset(c.x - R * 0.8f, c.y + R * 0.55f)
+            val right = Offset(c.x + R * 0.5f, c.y + R * 0.55f)
+            val prism = Path().apply {
+                moveTo(apex.x, apex.y); lineTo(right.x, right.y); lineTo(left.x, left.y); close()
+            }
+            drawPath(prism, Color.White.copy(alpha = 0.55f))
+            drawPath(prism, ui.ink.copy(alpha = 0.75f), style = Stroke(1.2f * d))
+            val entry = Offset(c.x - R * 0.48f, c.y - R * 0.15f)
+            drawLine(ui.ink.copy(alpha = 0.6f), Offset(c.x - R * 1.5f, c.y - R * 0.5f), entry, 1.4f * d, StrokeCap.Round)
+            val exit = Offset(c.x + R * 0.18f, c.y - R * 0.12f)
+            val spectrum = listOf(
+                Color(0xFFE5484D), Color(0xFFF2994A), Color(0xFFF2C94C), Color(0xFF6FCF97), Color(0xFF56CCF2), Color(0xFF7B61FF),
+            )
+            spectrum.forEachIndexed { i, col ->
+                val spread = (i - 2.5f) * 0.11f
+                drawLine(
+                    col.copy(alpha = 0.85f), exit,
+                    Offset(c.x + R * 1.5f, c.y + R * (0.05f + spread * 2.4f)), 2f * d, StrokeCap.Round,
+                )
+            }
+            drawLine(Color.White.copy(alpha = 0.9f), entry, exit, 1.2f * d, StrokeCap.Round)
+        }
+        ThemeId.FORGE -> {
+            // Black iron split by a molten seam, embers rising off it.
+            val plate = Path().apply {
+                moveTo(c.x - R * 1.3f, c.y + R * 0.1f)
+                for (i in 0..24) {
+                    val x = c.x - R * 1.3f + i * (R * 2.6f / 24f)
+                    lineTo(x, c.y + R * 0.1f + sin(i * 0.9f) * R * 0.05f)
+                }
+                lineTo(c.x + R * 1.3f, c.y + R * 0.9f); lineTo(c.x - R * 1.3f, c.y + R * 0.9f); close()
+            }
+            drawPath(plate, Color(0xFF15110F))
+            val seam = Path().apply {
+                for (i in 0..24) {
+                    val x = c.x - R * 1.3f + i * (R * 2.6f / 24f)
+                    val y = c.y + R * 0.1f + sin(i * 0.9f) * R * 0.05f
+                    if (i == 0) moveTo(x, y) else lineTo(x, y)
+                }
+            }
+            drawPath(seam, ui.accent.copy(alpha = 0.45f), style = Stroke(6f * d, cap = StrokeCap.Round))
+            drawPath(seam, Color(0xFFFFD28A), style = Stroke(1.6f * d, cap = StrokeCap.Round))
+            for (i in 0 until 16) {
+                val x = c.x - R * 1.1f + (i * 41 % 100) / 100f * R * 2.2f
+                val y = c.y - (i * 67 % 100) / 100f * R * 1.1f
+                val e = 0.6f + (i % 4) * 0.45f
+                drawCircle(ui.accent.copy(alpha = 0.35f), e * 2.4f * d, Offset(x, y))
+                drawCircle(Color(0xFFFFC27A), e * d, Offset(x, y))
             }
         }
     }

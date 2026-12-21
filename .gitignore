@@ -1,13 +1,26 @@
+# Build output
 /.gradle/
 /build/
 /app/build/
 /.kotlin/
 /local.properties
+
+# The release key: never committed, the repository is public (scripts\release-key.ps1 makes it)
 /keys/
 *.keystore
 *.jks
+*.p12
+*.pfx
+
+# Local-only settings and secrets (device serials, tokens) stay on this PC
+/scripts/*.local.ps1
+*.local.*
+.env
+.env.*
+
+# Local tooling, captures and backups
 /captures/
+/_backups/
 /.idea/
 *.iml
 *.log
-/_backups/

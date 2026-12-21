@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- The in-app updater (update/, ui/UpdateUi.kt). Small-caps lines are upper-cased by the UI. -->
+    <string name="update_section">Updates</string>
+    <string name="update_this_build">This build</string>
+    <string name="update_build">Build %1$d</string>
+    <string name="update_build_commit">Build %1$d · %2$s</string>
+    <string name="update_local_build">Local build</string>
+    <string name="update_local_hint">Local builds never ask GitHub for updates. Release builds update themselves from GitHub.</string>
+    <string name="update_check_on_launch">Check on launch</string>
+    <string name="update_check_on_launch_hint">Asks GitHub for a newer build when ClockForm opens</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_checking">Checking…</string>
+    <string name="update_up_to_date">Up to date</string>
+    <string name="update_offline">Couldn\'t reach GitHub</string>
+
+    <!-- The update card -->
+    <string name="update_available">Update available</string>
+    <string name="update_size">%1$.1f MB</string>
+    <string name="update_download_install">Download &amp; install</string>
+    <string name="update_install">Install</string>
+    <string name="update_try_again">Try again</string>
+    <string name="update_release_notes">Release notes</string>
+    <string name="update_downloading">Downloading</string>
+    <string name="update_percent">%1$d%%</string>
+    <string name="update_verified">Verified · opening the installer</string>
+    <string name="update_failed">Not installed</string>
+    <string name="update_first_time">Android asks once to allow installs from ClockForm.</string>
+    <string name="update_allow_hint">Allow ClockForm under “Install unknown apps”, then come back: the install carries on.</string>
+
+    <!-- The pill by the settings bezel -->
+    <string name="update_pill">Update · build %1$d</string>
+    <string name="update_pill_downloading">Updating · %1$d%%</string>
+    <string name="update_pill_ready">Ready to install</string>
+    <string name="update_pill_failed">Update paused</string>
+
+    <!-- The installer's answers -->
+    <string name="update_not_installed">Update not installed: %1$s</string>
+    <string name="update_installer_stopped">the installer stopped</string>
+</resources>

@@ -68,9 +68,11 @@ const vec3 M_RHOD  = vec3(0.74, 0.74, 0.76);
 const vec3 M_STEEL = vec3(0.56, 0.57, 0.58);
 const vec3 M_RUTH  = vec3(0.30, 0.30, 0.31);
 const vec3 M_BLUED = vec3(0.07, 0.15, 0.50);
-const vec3 M_NIGHT = vec3(0.04, 0.085, 0.22);
-const vec3 M_SLATE = vec3(0.13, 0.13, 0.14);
+const vec3 M_NIGHT = vec3(0.022, 0.050, 0.150);   // deep midnight enamel
+const vec3 M_SLATE = vec3(0.060, 0.060, 0.066);
+const vec3 M_BLACK = vec3(0.030, 0.030, 0.036);   // black lacquer
 const vec3 M_GUN   = vec3(0.15, 0.15, 0.16);
+const vec3 M_PIT   = vec3(0.045, 0.045, 0.052);   // blackened barrel floor
 
 // ---- per-frame state (set at the top of main) -----------------------------------------------------------------------
 float gPx;        // scene units per pixel
@@ -93,6 +95,7 @@ float gTrain;     // gear-train phase
 float gSpin;      // burst spin impulse (rises and returns to 0)
 float gMask;      // coverage multiplier for the current mode's plate (iris)
 float gHero;      // 0..1 soft mask of the hero numerals' box (per pixel)
+float gHeroSd;    // signed distance to the hero box (units)
 float gTuck;      // 0..1: tuck the balance away from the bottom controls (TIMER / STOPWATCH, portrait)
 
 // ---- surface stack --------------------------------------------------------------------------------------------------
@@ -217,7 +220,7 @@ vec3 envMap(vec3 r, float ro) {
     float tent = smoothstep(0.30, 0.86, r.z) * (1.0 - 0.85 * smoothstep(0.972 - e, 0.993 + e * 0.2, r.z) / (1.0 + ro * 6.0));
     vec3 c = gAmbCol * tent * side;
     // warm key softbox
-    c += gKeyCol * 0.42 * smoothstep(0.935 - e, 0.955 + e * 0.15, dot(r, gKeyDir)) * nrm;
+    c += gKeyCol * 0.55 * smoothstep(0.935 - e, 0.955 + e * 0.15, dot(r, gKeyDir)) * nrm;
     // cool strip light (a long bar along a great circle through the rim direction)
     float u = dot(r, gRimDir);
     vec3 ax = normalize(cross(gRimDir, vec3(0.0, 0.0, 1.0)));
@@ -379,10 +382,11 @@ void plate(inout Surf s, vec2 P) {
 #endif
     vec2 lq = pp - cand;
     float hs = hash12(cand + 31.0);
-    s.f0 = M_RUTH * (0.97 + 0.06 * hs * fade); s.dif = vec3(0.0); s.emit = vec3(0.0);
-    s.rough = 0.34 + 0.04 * hs; s.aniso = 0.40 * fade; s.h = H_PLATE;
+    float pool = mix(0.45, 1.0, smoothstep(gRd * 2.6, gRd * 1.05, length(P - gC)));   // light pools around the case
+    s.f0 = vec3(0.115, 0.108, 0.100) * (0.97 + 0.06 * hs * fade) * pool; s.dif = vec3(0.0); s.emit = vec3(0.0);
+    s.rough = 0.42 + 0.04 * hs; s.aniso = 0.25 * fade; s.h = H_PLATE;
     s.t = normalize(vec2(-lq.y, lq.x) + vec2(1e-4, 0.0));
-    s.n = normalize(vec3(-lq * 0.045 * fade, 1.0));
+    s.n = normalize(vec3(-lq * 0.028 * fade, 1.0));
 }
 
 void balanceWheel(inout Surf s, vec2 P, vec2 B, float rB) {
@@ -691,17 +695,17 @@ void ringPointer(inout Surf s, vec2 P, float r0, float r1, float ang, float tip,
         l.n = normalize(vec3(tg * sign(sa) * gm * 0.6, 1.0));
         l.t = tg; l.aniso = 0.3;
     } else {                  // seconds: turned gold with 300 fine marks at the rim
-        l = mkSurf(M_GOLD, vec3(0.0), 0.26, h);
+        l = mkSurf(M_NIGHT * 1.1, vec3(0.0), 0.16, h);
         l.t = tg; l.aniso = 0.8;
         float sa = (fract(al / TAU * 300.0 + 0.5) - 0.5) * TAU / 300.0 * r * gRd;
         float gm = sat(1.0 - abs(sa) / (0.0012 + gPx)) * step(r1 - 0.035, r);
-        l.ao = 1.0 - 0.45 * gm;
+        l.f0 = mix(l.f0, M_GOLD, gm * 0.85);
     }
     // polished anglage on the ring edges
     float band = sat((gR.x * gRd + 0.004) / gPx + 0.5);
     l.n = normalize(mix(l.n, vec3(gR.yz * 0.9, 1.0), band * (1.0 - pm)));
     // pointer: diamond-cut dauphine lance
-    vec3 pf0 = kind == 0 ? M_GOLD : (kind == 1 ? M_RHOD : M_BLUED);
+    vec3 pf0 = kind == 0 ? M_GOLD : (kind == 1 ? M_RHOD : M_GOLD);
     float redTip = kind == 2 ? smoothstep(tip - 0.09, tip - 0.08, lp.x) : 0.0;
     Surf pl = mkSurf(mix(pf0, vec3(0.05, 0.02, 0.02), redTip), vec3(0.45, 0.02, 0.02) * redTip, 0.05, h);
     pl.n = normalize(vec3(acr * sign(lp.y) * 0.55 + pt.yz * 0.6 * sat((pt.x * gRd + 0.003) / gPx + 0.5), 1.0));
@@ -861,7 +865,7 @@ void timerContent(inout Surf s, vec2 P) {
     vec2 q = (P - gTilt * hf - gC) / gRd + jit;
     float r = length(q);
     vec2 rad = q / max(r, 1e-5), tg = vec2(-rad.y, rad.x);
-    Surf fl = mkSurf(M_GUN, vec3(0.0), 0.30, hf);
+    Surf fl = mkSurf(M_PIT, vec3(0.0), 0.24, hf);
     fl.t = tg; fl.aniso = 0.7;
 #if Q_DETAIL >= 1
     fl.n = normalize(vec3(rad * sin(r * 240.0) * 0.06, 1.0));
@@ -887,7 +891,7 @@ void timerContent(inout Surf s, vec2 P) {
     Surf spr = mkSurf(M_BLUED, vec3(0.0), 0.10, hsp);
     spr.t = vec2(-rad.y, rad.x); spr.aniso = 0.5;
     spr.n = normalize(vec3(rad * sign(fs) * sat(abs(fs) * pitch / hw) * 0.7, 1.0));
-    layer(s, spr, cover(gs.x) * min(hw0 / hw, 1.0));
+    layer(s, spr, cover(gs.x) * min(hw0 / hw, 1.0) * (1.0 - 0.65 * gHero));   // coils recede behind the digits
     // barrel drum: toothed gold wall
     float hb = 0.004;
     q = (P - gTilt * hb - gC) / gRd + jit;
@@ -971,8 +975,8 @@ void chronoContent(inout Surf s, vec2 P, vec2 hq, int stage) {
         float ab = cover(gd.x);
         if (ab <= 0.0) return;
         vec2 rad = q / max(r, 1e-5);
-        Surf l = mkSurf(M_SLATE, vec3(0.0), 0.28, H_DIAL);
-        l.t = rad; l.aniso = 0.85;
+        Surf l = mkSurf(M_BLACK, vec3(0.0), 0.20, H_DIAL);
+        l.t = rad; l.aniso = 0.45;
         float band = sat((gd.x + 0.006 * gRd) / gPx + 0.5);
         l.n = normalize(vec3(gd.yz * 0.9 * band, 1.0));
         l.rough = mix(l.rough, 0.05, band); l.aniso *= 1.0 - band;
@@ -1167,14 +1171,17 @@ void numerals(inout Surf s, vec2 Pw, vec4 w) {
     float d = (0.5 - tx.r) * 2.0 * uTextSpread;
     float d2 = (0.5 - tx.g) * 2.0 * uTextSpread;
     // true drop shadow: look the SDF up toward the light
+    // the dial under the hero sinks into a darker field (stronger while ringing) so the gold always reads
+    float field = (1.0 - smoothstep(-0.02, 0.14, gHeroSd)) * mix(0.32, 0.62, uAlarm.y);
+    s.vis *= 1.0 - field; s.ao *= 1.0 - field; s.emit *= 1.0 - 0.5 * field;
     float dh = H_NUM - s.h;
     if (dh > 0.0) {
         float ds = txd(fpx + gShadow * dh / gPx);
         float pen = clamp(dh * 0.6 / gPx, 1.0, uTextSpread * 1.6);
-        s.vis *= 1.0 - 0.8 * sat(0.5 - ds / pen);
-        s.ao *= 1.0 - mix(0.38, 0.75, smoothstep(0.05, 0.45, uAlarm.y)) * exp(-max(d, 0.0) / max(pen * 1.4, 1.0));
+        s.vis *= 1.0 - 0.92 * sat(0.5 - ds / pen);
+        s.ao *= 1.0 - mix(0.58, 0.80, smoothstep(0.05, 0.45, uAlarm.y)) * exp(-max(d, 0.0) / max(pen * 1.4, 1.0));
     }
-    s.ao *= 1.0 - 0.5 * exp(-max(d2, 0.0) / max(2.5, uTextSpread * 0.3));
+    s.ao *= 1.0 - 0.72 * exp(-max(d2, 0.0) / max(3.5, uTextSpread * 0.45));   // dark halo behind the print
     float a = fillAA(d);
     if (a > 0.0) {
         vec2 e = vec2(1.5, 0.0);
@@ -1186,7 +1193,7 @@ void numerals(inout Surf s, vec2 Pw, vec4 w) {
         float turn = sin(ph * PI);
         nxy.y -= turn * 0.9;                              // a rolling digit sweeps the light across its face
         vec3 f0 = M_GOLD * (w.x + w.z) + M_ROSE * w.y + M_WGOLD * w.w;
-        Surf l = mkSurf(f0, vec3(0.0), mix(0.24, 0.05, facet), H_NUM);
+        Surf l = mkSurf(f0, vec3(0.0), mix(0.15, 0.04, facet), H_NUM);
         // while ringing the sunrise floods the dial: the faces fill with black grand-feu enamel and only the
         // polished gold bevels keep the light, so the digits stay a dark, gold-rimmed shape on a bright ground
         float enamel = smoothstep(0.05, 0.45, uAlarm.y) * (1.0 - facet);
@@ -1195,14 +1202,14 @@ void numerals(inout Surf s, vec2 Pw, vec4 w) {
         l.rough = mix(l.rough, 0.10, enamel);
         l.n = normalize(vec3(nxy, 1.0));
         l.t = vec2(1.0, 0.0); l.aniso = 0.6 * (1.0 - facet) * (1.0 - enamel);
-        l.emit = gKeyCol * 0.05 * pow(turn, 6.0);
+        l.emit = gKeyCol * 0.05 * pow(turn, 6.0) + f0 * (0.07 * (1.0 - enamel) + 0.10 * facet) * (1.0 - 0.5 * uVeil);   // polished rim catches the room
         layer(s, l, a);
     }
     float a2 = fillAA(d2);
     if (a2 > 0.0) {
         // lume-filled print: legible over any part of the movement
-        Surf l = mkSurf(vec3(0.04), vec3(0.85, 0.80, 0.68), 0.45, H_NUM);
-        l.emit = vec3(0.30, 0.42, 0.36) * (0.16 + 0.2 * (1.0 - uDay.y));
+        Surf l = mkSurf(vec3(0.04), vec3(0.90, 0.85, 0.72), 0.45, H_NUM);
+        l.emit = vec3(0.95, 0.88, 0.72) * 0.42 + vec3(0.30, 0.42, 0.36) * 0.25 * (1.0 - uDay.y);
         layer(s, l, a2);
     }
 }
@@ -1231,8 +1238,8 @@ vec3 beams(vec2 P, vec2 fpx) {
     }
     vis = 1.0 - 0.7 * occ / float(Q_BEAM_STEPS);
 #endif
-    float inten = 0.05 * (1.0 + 1.3 * uEnergy) * (1.0 + 2.2 * uAlarm.y) * (1.0 - 0.75 * uVeil);
-    inten *= 1.0 - gHero * mix(0.45, 0.9, uAlarm.y);   // never wash the numerals out
+    float inten = 0.036 * (1.0 + 1.3 * uEnergy) * (1.0 + 1.4 * uAlarm.y) * (1.0 - 0.75 * uVeil);
+    inten *= 1.0 - gHero * mix(0.65, 0.92, uAlarm.y);   // never wash the numerals out
     return gKeyCol * inten * sh * cone * dust * vis * exp(-dist * 0.12);
 }
 
@@ -1299,7 +1306,7 @@ void main() {
     float urg = uTimer.w * w.z;
     vec3 kc = mix(vec3(1.0, 0.80, 0.58), mix(vec3(1.0, 0.42, 0.16), vec3(1.0, 0.80, 0.55), ringAmt), smoothstep(0.0, 0.3, ringAmt));
     kc = mix(kc, vec3(1.0, 0.45, 0.25), urg * 0.6);
-    float ki = 2.6 * (1.0 + 0.45 * uEnergy) * mix(1.0, 2.4, ringAmt) * (1.0 - 0.55 * veil);
+    float ki = 2.9 * (1.0 + 0.45 * uEnergy) * mix(1.0, 2.4, ringAmt) * (1.0 - 0.55 * veil);
     float spotR = mix(6.0, 1.15, urg) * gRd;
     ki *= mix(1.0, smoothstep(spotR, spotR * 0.35, length(P - gC)), urg);
     ki *= 1.0 + 0.3 * urg * mot * pow(0.5 + 0.5 * cos(TAU * uTimer.y), 4.0);
@@ -1316,12 +1323,13 @@ void main() {
     gKeyCol = kc * ki;
     gRimDir = normalize(vec3(0.72, -0.48, 0.42));
     gRimCol = vec3(0.42, 0.60, 1.0) * 1.5 * (1.0 - 0.6 * ringAmt) * (1.0 - 0.5 * veil) * (1.0 - 0.5 * urg);
-    gAmbCol = mix(vec3(1.0, 0.90, 0.78), vec3(1.0, 0.72, 0.45), ringAmt) * 0.42 * mix(1.0, 2.2, ringAmt)
+    gAmbCol = mix(vec3(1.0, 0.90, 0.78), vec3(1.0, 0.72, 0.45), ringAmt) * 0.34 * mix(1.0, 1.6, ringAmt)
             * (1.0 - 0.6 * veil) * mix(1.0, 0.35, urg) * mix(0.85, 1.08, uDay.y);
     gRough = veil * 0.25;
     // soft box around the hero numerals: the sunrise flood is capped behind them
     vec2 hbx = abs(P - gC) - hq;
     float hsd = length(max(hbx, 0.0)) + min(max(hbx.x, hbx.y), 0.0);
+    gHeroSd = hsd;
     gHero = 1.0 - smoothstep(-0.04, 0.22, hsd);
     gKeyCol *= 1.0 - 0.35 * ringAmt * gHero;
     gAmbCol *= 1.0 - 0.50 * ringAmt * gHero;

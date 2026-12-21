@@ -461,5 +461,87 @@ internal fun Bus.kick(t: Float, vel: Float) {
     noiseBurst(t, 0.002f, Rng(7L), 1500f, 6000f, 0.15f * vel)
 }
 
+/** Anvil / heavy steel: dense inharmonic modes with long ringing lows, a hard hammer transient and a body thud. */
+internal fun Bus.anvil(t: Float, f: Float, vel: Float, pan: Float, rng: Rng, decay: Float = 1f, bright: Float = 1f) {
+    val d = decay * (1100f / f).pow(0.3f).coerceIn(0.5f, 2f)
+    modes(t, f * (1f + 0.004f * rng.bi()), fa(1f, 1.0031f, 1.51f, 2.31f, 2.98f, 3.87f, 4.42f, 5.73f),
+        fa(1f, 0.55f, 0.7f, 0.6f * bright, 0.45f * bright, 0.35f * bright, 0.25f * bright, 0.15f * bright),
+        fa(2.5f * d, 2.3f * d, 1.8f * d, 1.4f * d, 1.0f * d, 0.7f * d, 0.5f * d, 0.35f * d), 0.3f * vel, pan, spread = 0.3f)
+    noiseBurst(t, 0.0015f, rng, 800f, 15000f, 0.5f * vel * bright, pan, shape = 2.5f)
+    thump(t, f * 0.11f, 0.35f * vel, pan, decay = 0.09f, drop = 1.8f)
+}
+
+/** Ember crackle: a scatter of tiny sparks and pops over [dur] seconds. */
+internal fun Bus.crackle(t: Float, dur: Float, rng: Rng, count: Int, gain: Float, width: Float = 0.8f) {
+    repeat(count) {
+        val u = rng.next()
+        val tt = t + u * dur
+        val p = rng.bi() * width
+        val g = gain * rng.range(0.25f, 1f) * (1f - 0.5f * u)
+        if (rng.chance(0.75f)) {
+            noiseBurst(tt, rng.range(0.0002f, 0.0007f), rng, 1500f, 11000f, g, p, shape = 2f)
+        } else {
+            val f = rng.range(900f, 3500f)
+            modes(tt, f, fa(1f, 1.7f), fa(1f, 0.4f), fa(0.008f, 0.005f), g * 0.8f, p)
+            thump(tt, rng.range(180f, 420f), g * 0.4f, p, decay = 0.012f, drop = 1.3f)
+        }
+    }
+}
+
+/** Quench / steam hiss: bright noise with a crackling amplitude flutter and a falling band. */
+internal fun Bus.hiss(t: Float, dur: Float, gain: Float, pan: Float, rng: Rng, f0: Float = 6000f, f1: Float = 2500f) {
+    val start = i(t)
+    if (start < 0 || start >= n) return
+    val len = min(n - start, (dur * sr).toInt())
+    val f = Svf()
+    val hp = OnePole().apply { set(1200f, sr) }
+    var flutter = 1f
+    val ratio = f1 / f0
+    for (j in 0 until len) {
+        val u = j.toFloat() / len
+        if ((j and 31) == 0) {
+            f.set(f0 * ratio.pow(u), 0.7f, sr)
+            flutter = 0.55f + 0.45f * rng.next()
+        }
+        val env = (if (u < 0.04f) u / 0.04f else (1f - u).pow(1.6f)) * flutter
+        f.process(hp.hp(rng.bi()))
+        val y = (f.bp * 0.8f + f.hp * 0.25f) * env * gain
+        val p = (pan + 0.25f * rng.bi()).coerceIn(-1f, 1f)
+        l[start + j] += y * panL(p)
+        r[start + j] += y * panR(p)
+    }
+}
+
+/** Bowed glass: sustained beating glass partials with slow raised-cosine attack/release and a faint vibrato. */
+internal fun Bus.bowed(t: Float, f: Float, dur: Float, vel: Float, pan: Float, attackFrac: Float = 0.35f, bright: Float = 1f) {
+    val start = i(t)
+    if (start < 0 || start >= n) return
+    val len = min(n - start, (dur * sr).toInt())
+    val ratios = fa(1f, 1.0024f, 2.61f, 2.616f, 4.83f)
+    val amps = fa(1f, 0.8f, 0.3f * bright, 0.22f * bright, 0.1f * bright)
+    val ph = FloatArray(ratios.size)
+    val gl = panL(pan) * vel * 0.22f
+    val gr = panR(pan) * vel * 0.22f
+    var vib = 0f
+    for (j in 0 until len) {
+        val u = j.toFloat() / len
+        val env = if (u < attackFrac) { val v = sin(u / attackFrac * HALF_PI); v * v } else { val v = cos((u - attackFrac) / (1f - attackFrac) * HALF_PI); v * v }
+        vib += 5.1f / sr; if (vib >= 1f) vib -= 1f
+        val fm = f * (1f + 0.0025f * Sine.at01(vib) * u)
+        var y = 0f
+        for (k in ratios.indices) {
+            val fk = fm * ratios[k]
+            if (fk >= sr * 0.44f) continue
+            var p = ph[k] + fk / sr
+            if (p >= 1f) p -= 1f
+            ph[k] = p
+            y += Sine.at01(p) * amps[k]
+        }
+        y *= env
+        l[start + j] += y * gl
+        r[start + j] += y * gr
+    }
+}
+
 internal fun hz(midi: Int): Float = midiHz(midi.toFloat())
 internal fun hzs(vararg midi: Int): FloatArray = FloatArray(midi.size) { midiHz(midi[it].toFloat()) }

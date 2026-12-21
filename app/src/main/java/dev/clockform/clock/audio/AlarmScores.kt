@@ -21,7 +21,7 @@ internal enum class BellKind(val ratios: FloatArray, val amps: FloatArray, val t
 }
 
 internal enum class PadKind { SOFT, SAW }
-internal enum class Atmos { AIR_BIRDS, SHIMMER, OCEAN, RAIN, ROOM }
+internal enum class Atmos { AIR_BIRDS, SHIMMER, OCEAN, RAIN, ROOM, BREEZE, FIRE }
 
 /** Drum hits per 16th step for one bar (0 = none, else velocity 0..1). */
 internal class DrumPattern(
@@ -57,6 +57,8 @@ internal class Score(
     val reverbDecay: Float,
     val reverbDamp: Float,
     val echo: Boolean,
+    /** Pitch of the metallic tick voice (1 = escapement; lower = heavier hammer tap). */
+    val tickPitch: Float = 1f,
 ) {
     val bars = chords.size
     val steps = bars * 16
@@ -198,6 +200,50 @@ internal object Scores {
                 kick = steps(0 to 0.45f, 8 to 0.35f),
             ),
             atmos = Atmos.ROOM, reverbSize = 1.5f, reverbDecay = 3f, reverbDamp = 4800f, echo = false,
+        )
+
+        // Glass harmonics in B major: a glass melody over washing glass arpeggios, bright air and crystal dust.
+        AlarmTone.GLASS -> Score(
+            bpm = 80f,
+            chords = arrayOf(
+                intArrayOf(59, 63, 66, 70, 73), intArrayOf(56, 59, 63, 66, 70), intArrayOf(56, 63, 66, 70), intArrayOf(59, 61, 66, 68),
+                intArrayOf(59, 63, 66, 70, 73), intArrayOf(56, 59, 63, 64, 68), intArrayOf(56, 59, 63, 68), intArrayOf(58, 61, 66, 70),
+            ),
+            bass = intArrayOf(47, 44, 40, 42, 51, 49, 40, 42),
+            melody = "F#6:6 D#6:2 C#6:4 B5:4 | D#6:8 C#6:4 A#5:4 | B5:6 G#5:2 F#5:8 | G#5:4 A#5:4 C#6:8 | " +
+                "F#6:6 G#6:2 F#6:4 D#6:4 | C#6:8 E6:4 D#6:4 | B5:4 D#6:4 G#6:4 F#6:4 | A#5:16",
+            counter = "D#5:16 D#5:16 B4:16 C#5:16 D#5:16 E5:16 D#5:16 C#5:16",
+            arp = intArrayOf(0, 2, 4, 1, 3, 2, 4, 3), arpRate = 2, arpShift = 12,
+            melodyKind = BellKind.GLASS, arpKind = BellKind.GLASS, counterKind = BellKind.CELESTA, bassBell = null,
+            pad = PadKind.SOFT, pluckArp = false, pluckLead = false,
+            drums = DrumPattern(
+                kick = steps(0 to 0.4f, 10 to 0.25f),
+                hat = steps(4 to 0.2f, 12 to 0.25f),
+                shaker = steps(2 to 0.15f, 6 to 0.18f, 10 to 0.15f, 14 to 0.18f),
+            ),
+            atmos = Atmos.BREEZE, reverbSize = 2f, reverbDecay = 4.5f, reverbDamp = 9000f, echo = true,
+        )
+
+        // Ember Rise, D minor: crackling embers that catch, warm bells and marimba, anvil taps as the fire grows.
+        AlarmTone.EMBER -> Score(
+            bpm = 70f,
+            chords = arrayOf(
+                intArrayOf(50, 53, 57, 60, 64), intArrayOf(53, 57, 58, 62), intArrayOf(55, 58, 62, 65, 69), intArrayOf(52, 55, 57, 62),
+                intArrayOf(50, 53, 57, 60, 64), intArrayOf(53, 57, 60, 64), intArrayOf(52, 55, 60, 62), intArrayOf(49, 52, 57, 61),
+            ),
+            bass = intArrayOf(38, 46, 43, 45, 38, 41, 48, 45),
+            melody = "A5:6 F5:2 E5:4 D5:4 | F5:8 D5:4 A4:4 | Bb5:6 A5:2 G5:4 F5:4 | E5:12 r:4 | " +
+                "A5:6 C6:2 D6:4 E6:4 | F6:8 E6:4 C6:4 | D6:6 C6:2 G5:8 | C#6:8 E6:4 A5:4",
+            counter = "F4:16 D4:16 D4:16 C#4:16 F4:16 A4:16 G4:16 E4:16",
+            arp = intArrayOf(0, 1, 2, 3, 1, 2, 3, 2), arpRate = 2, arpShift = 12,
+            melodyKind = BellKind.BELL, arpKind = BellKind.MARIMBA, counterKind = BellKind.GLASS, bassBell = null,
+            pad = PadKind.SOFT, pluckArp = false, pluckLead = false,
+            drums = DrumPattern(
+                kick = steps(0 to 0.6f, 8 to 0.45f, 14 to 0.2f),
+                tick = steps(4 to 0.5f, 12 to 0.6f),
+                shaker = steps(2 to 0.12f, 6 to 0.15f, 10 to 0.12f, 14 to 0.15f),
+            ),
+            atmos = Atmos.FIRE, reverbSize = 1.6f, reverbDecay = 3.2f, reverbDamp = 3800f, echo = false, tickPitch = 0.45f,
         )
     }
 }

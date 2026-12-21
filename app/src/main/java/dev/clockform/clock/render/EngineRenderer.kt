@@ -14,9 +14,47 @@ import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
 
+/** 0 = dark world, 1 = light (daylight) world, judged by the theme's UI ink: dark ink means a bright scene. */
+internal fun lightnessOf(spec: ThemeSpec): Float {
+    val ink = spec.ui.ink
+    val r = ((ink shr 16) and 0xFF).toFloat() / 255f
+    val g = ((ink shr 8) and 0xFF).toFloat() / 255f
+    val b = (ink and 0xFF).toFloat() / 255f
+    val l = 0.2126f * r + 0.7152f * g + 0.0722f * b
+    return 1f - Ease.smoothstep(0.35f, 0.6f, l)
+}
+
+/** ARGB colour -> linear RGB into [out]. */
+internal fun argbToLinear(argb: Long, out: FloatArray) {
+    out[0] = srgbToLinear(((argb shr 16) and 0xFF).toFloat() / 255f)
+    out[1] = srgbToLinear(((argb shr 8) and 0xFF).toFloat() / 255f)
+    out[2] = srgbToLinear((argb and 0xFF).toFloat() / 255f)
+}
+
+private fun srgbToLinear(c: Float): Float =
+    if (c <= 0.04045f) c / 12.92f else Math.pow(((c + 0.055f) / 1.055f).toDouble(), 2.4).toFloat()
+
 /** One theme's world on screen: its program, font atlas, numerals and render targets (scene ping-pong for uPrev). */
 internal class ThemeSlot(val id: ThemeId, val fallbackOnly: Boolean) {
     val spec: ThemeSpec = Themes.spec(id)
+    /** 0 dark world .. 1 daylight world. */
+    val light = lightnessOf(spec)
+    /** Themed loading-scene palette (linear): base, accent, numeral ink. */
+    val loadBase = FloatArray(3)
+    val loadAccent = FloatArray(3)
+    val loadInk = FloatArray(3)
+
+    init {
+        argbToLinear(spec.ui.accent, loadAccent)
+        argbToLinear(spec.ui.ink, loadInk)
+        // Dark worlds: a near-black tinted by the accent (warm black for embers, deep blue for space ...).
+        // Light worlds: a marble daylight white with a breath of the accent.
+        for (i in 0 until 3) {
+            val dark = 0.010f + loadAccent[i] * 0.045f
+            val day = 0.80f + loadAccent[i] * 0.06f
+            loadBase[i] = Ease.lerp(dark, day, light)
+        }
+    }
     var program: ProgramEntry? = null
     var atlas: AtlasEntry? = null
     val hero = HeroText()
@@ -76,6 +114,10 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
     private val adaptive = AdaptiveScale()
 
     private var fallback: ProgramEntry? = null
+    private var fbBase = -1
+    private var fbAccent = -1
+    private var fbInk = -1
+    private var fbLight = -1
     private var noiseTex = 0
     private var emptyVao = 0
     private var hdrFormat = GLES30.GL_RGBA8
@@ -108,6 +150,12 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
         noiseTex = GlUtil.createNoiseTexture()
         emptyVao = GlUtil.genVertexArray()
         fallback = lib.fallbackEntry()
+        fallback?.let { fb ->
+            fbBase = GLES30.glGetUniformLocation(fb.program, "uBase")
+            fbAccent = GLES30.glGetUniformLocation(fb.program, "uAccent")
+            fbInk = GLES30.glGetUniformLocation(fb.program, "uInk")
+            fbLight = GLES30.glGetUniformLocation(fb.program, "uLight")
+        }
         textLayer.forget(); textLayer.init(lib)
         particles.forget(); particles.init(lib)
         post.forget(); post.init(lib)
@@ -149,7 +197,8 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
 
         val ref = current
         inputs.update(dt, ref?.hero?.heroScreenX ?: (surfaceW * 0.5f), ref?.hero?.heroScreenY ?: (surfaceH * 0.42f))
-        lib.pump()
+        // The theme on (or coming on) screen builds first; pre-warm work only uses what is left.
+        lib.pump(incoming?.program ?: qualityEntry ?: current?.program)
         atlases.pump()
         quality = effectiveQuality()
         manageThemes()
@@ -183,12 +232,16 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
         if (inc != null) postParams.lerp(cur.spec.post, inc.spec.post, Ease.smoothstep(0f, 1f, fadeT))
         else postParams.lerp(cur.spec.post, cur.spec.post, 0f)
         val fadeHero = inc?.hero ?: cur.hero
-        // Glint light inside the numerals: white-hot, tinted by the front theme's particle colour.
+        // Glint light inside the numerals: white-hot, tinted by the front theme's particle colour. Dark worlds get an
+        // HDR flare; light (daylight) worlds a subtle specular that never washes the numerals out.
         val tint = front.spec.particles.colorA
         val tm = max(1e-3f, max(comp(tint, 0), max(comp(tint, 1), comp(tint, 2))))
-        for (i in 0 until 3) glintColor[i] = GLINT_GAIN * Ease.lerp(1f, comp(tint, i) / tm, 0.45f)
+        val light = if (inc != null) Ease.lerp(cur.light, inc.light, Ease.smoothstep(0f, 1f, fadeT)) else cur.light
+        val gain = Ease.lerp(GLINT_GAIN, GLINT_GAIN_LIGHT, light)
+        for (i in 0 until 3) glintColor[i] = gain * Ease.lerp(1f, comp(tint, i) / tm, 0.45f)
         post.render(
             cur.scene.tex, inc?.scene?.tex ?: cur.scene.tex, particleTarget.tex, noiseTex, front.text.tex2, glintColor,
+            GLINT_MUL_LIGHT * light, cur.spec.post.exposure, (inc ?: cur).spec.post.exposure,
             fadeT, fadeHero.heroX / targetW, fadeHero.heroY / targetH, gr / gm * 1.2f, gg / gm * 1.2f, gb / gm * 1.2f,
             postParams, inputs.veil, hdrFormat == GLES30.GL_RGBA8, frame, surfaceW, surfaceH,
         )
@@ -299,8 +352,8 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
         for (i in 0 until all.size) {
             val t = all[i]
             if (lib.isRequested(t, quality)) continue
-            lib.request(t, quality)
-            atlases.request(Themes.spec(t).font)
+            lib.request(t, quality, background = true)
+            atlases.request(Themes.spec(t).font, background = true)
             return
         }
     }
@@ -351,6 +404,13 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
         val l = e.loc
         val h = surfaceH.toFloat()
         GLES30.glUniform2f(l[U.RES], targetW.toFloat(), targetH.toFloat())
+        if (e === fallback) {
+            // The themed loading scene: tinted from this slot's (pending) theme.
+            GLES30.glUniform3f(fbBase, slot.loadBase[0], slot.loadBase[1], slot.loadBase[2])
+            GLES30.glUniform3f(fbAccent, slot.loadAccent[0], slot.loadAccent[1], slot.loadAccent[2])
+            GLES30.glUniform3f(fbInk, slot.loadInk[0], slot.loadInk[1], slot.loadInk[2])
+            GLES30.glUniform1f(fbLight, slot.light)
+        }
         GLES30.glUniform1f(l[U.TIME], time)
         GLES30.glUniform1f(l[U.DT], inputs.dt)
         GLES30.glUniform4fv(l[U.CLOCK], 1, inputs.clock, 0)
@@ -408,6 +468,8 @@ internal class EngineRenderer(context: Context) : GLSurfaceView.Renderer {
         private const val FADE_SECONDS = 1.5
         /** HDR intensity of the engine glint (sweeps, rollover flash, ringing breath) inside the numerals. */
         private const val GLINT_GAIN = 2.2f
+        private const val GLINT_GAIN_LIGHT = 0.25f
+        private const val GLINT_MUL_LIGHT = 0.35f
 
         private fun comp(a: FloatArray, i: Int): Float = if (i < a.size) a[i] else 1f
         /** Render-target short side cap per quality tier (before the adaptive factor). */

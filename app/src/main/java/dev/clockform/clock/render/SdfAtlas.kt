@@ -111,6 +111,7 @@ internal object SdfAtlasBuilder {
     const val BIG_CHARS = "0123456789:.-"
     private const val WIDTH = 2048
     private const val BIG_EM = 192f
+    private const val BIG_EM_THIN = 256f
     private const val BIG_SPREAD = 20f
     private const val SMALL_EM = 72f
     private const val SMALL_SPREAD = 12f
@@ -169,7 +170,9 @@ internal object SdfAtlasBuilder {
 
     fun build(font: FontSpec, locale: Locale): AtlasData {
         val tf = typeface(font)
-        val bigPaint = paint(tf, BIG_EM, font)
+        // Thin weights get a larger hero tier so their few-pixel strokes are resolved cleanly in the atlas.
+        val bigEm = if (font.weight <= 250) BIG_EM_THIN else BIG_EM
+        val bigPaint = paint(tf, bigEm, font)
         val smallPaint = paint(tf, SMALL_EM, font)
 
         val set = TreeSet<Char>()
@@ -181,7 +184,7 @@ internal object SdfAtlasBuilder {
         val smallChars = set.toCharArray()
         val bigChars = BIG_CHARS.toCharArray()
 
-        val big = measure(bigPaint, bigChars, BIG_EM, BIG_SPREAD, "0123456789", font.tracking)
+        val big = measure(bigPaint, bigChars, bigEm, BIG_SPREAD, "0123456789", font.tracking)
         val small = measure(smallPaint, smallChars, SMALL_EM, SMALL_SPREAD, "H0", font.tracking)
         val height = big.rows * big.tier.cellH + small.rows * small.tier.cellH
         val out = ByteArray(WIDTH * height)
@@ -323,7 +326,8 @@ internal class AtlasEntry(val font: FontSpec, val locale: Locale) {
 internal class AtlasCache {
     private val entries = ArrayList<AtlasEntry>(4)
 
-    fun request(font: FontSpec): AtlasEntry {
+    /** [background] (pre-warm) builds on the low-priority worker. */
+    fun request(font: FontSpec, background: Boolean = false): AtlasEntry {
         val locale = Locale.getDefault()
         for (e in entries) if (e.font == font && e.locale == locale && !e.failed) return e
         val e = AtlasEntry(font, locale)
@@ -332,7 +336,7 @@ internal class AtlasCache {
             GlUtil.deleteTexture(old.tex)
         }
         entries.add(e)
-        EngineWorker.post {
+        val build = Runnable {
             try {
                 val t0 = System.nanoTime()
                 e.data = SdfAtlasBuilder.build(font, locale)
@@ -342,6 +346,7 @@ internal class AtlasCache {
                 e.failed = true
             }
         }
+        if (background) EngineWorker.postLow(build) else EngineWorker.post(build)
         return e
     }
 

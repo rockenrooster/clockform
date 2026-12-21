@@ -57,6 +57,9 @@ internal class SceneInputs(private val bursts: BurstRing) {
     // ---- snapshots of SceneBus, read once per frame ----
     var timerSnap = TimerSnapshot()
         private set
+    /** All timers (SceneBus.timers); [timerSnap] is the focused one the hero shows. */
+    var timers: List<TimerSnapshot> = emptyList()
+        private set
     var swSnap = StopwatchSnapshot()
         private set
     var nextAlarmAt = 0L
@@ -143,6 +146,7 @@ internal class SceneInputs(private val bursts: BurstRing) {
         updateMode(d)
 
         timerSnap = SceneBus.timer
+        timers = SceneBus.timers
         swSnap = SceneBus.stopwatch
         nextAlarmAt = SceneBus.nextAlarmAt
         dialPreviewMs = SceneBus.dialPreviewMs

@@ -34,10 +34,11 @@ import kotlinx.coroutines.delay
 
 /**
  * The clock is the art: nothing but the date in small caps, the next alarm, and a bezel glyph in the corner.
- * Tap anywhere sends a ripple through the world; long-press (or the bezel) opens Settings.
+ * Tap anywhere sends a ripple through the world; long-press (or the bezel) opens Settings. A glowing pill joins the
+ * bezel when an update is available ([UpdatePill]).
  */
 @Composable
-fun ClockOverlay(frame: Frame, is24h: Boolean, onOpenSettings: () -> Unit) {
+fun ClockOverlay(frame: Frame, is24h: Boolean, onOpenSettings: () -> Unit, onOpenUpdates: () -> Unit = onOpenSettings) {
     val ui = LocalUi.current
     val motion = LocalMotion.current
     val now by rememberMinuteTick()
@@ -60,8 +61,10 @@ fun ClockOverlay(frame: Frame, is24h: Boolean, onOpenSettings: () -> Unit) {
                 .padding(top = frame.top + 6.dp, start = frame.start + 22.dp, end = frame.end + 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            // The engine draws the date under the hero; only the settings bezel lives up here.
+            // The engine draws the date under the hero; only the settings bezel (and, when a newer build is out,
+            // the update pill beside it) lives up here.
             Spacer(Modifier.weight(1f))
+            UpdatePill(onOpenUpdates, Modifier.cascade(0).padding(end = 4.dp))
             Pressable(onOpenSettings, Modifier.size(48.dp).cascade(0), label = "Settings") { p ->
                 // The bezel turns a notch as it's pressed.
                 GlyphIcon(

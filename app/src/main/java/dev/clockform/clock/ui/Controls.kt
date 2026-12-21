@@ -108,9 +108,12 @@ fun Pressable(
     burst: BurstKind? = null,
     burstStrength: Float = 0.6f,
     effects: Boolean = true,
+    /** Long-press action (rename / delete menus); the click then doesn't fire. */
+    onLongClick: (() -> Unit)? = null,
     content: @Composable BoxScope.(pressed: Float) -> Unit,
 ) {
     val ui = LocalUi.current
+    val longClick by rememberUpdatedState(onLongClick)
     val m = LocalMotion.current
     val scope = rememberCoroutineScope()
     val press = remember { Animatable(0f) }
@@ -142,9 +145,30 @@ fun Pressable(
                         glint.snapTo(0f)
                         glint.animateTo(1f, tween((640 / m.coerceIn(0.5f, 1f)).toInt()))
                     }
-                    val up = waitForUpOrCancellation()
+                    var cancelled = false
+                    val lc = longClick
+                    val up = if (lc != null) {
+                        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) {
+                            waitForUpOrCancellation().also { if (it == null) cancelled = true }
+                        }
+                    } else {
+                        waitForUpOrCancellation().also { if (it == null) cancelled = true }
+                    }
                     scope.launch {
                         press.animateTo(0f, if (fx) spring(dampingRatio = 0.3f, stiffness = 520f) else tween(160))
+                    }
+                    if (up == null && !cancelled && lc != null) {
+                        // Long press: a deeper shockwave, the action, then swallow the rest of the gesture.
+                        if (fx) scope.launch {
+                            wave.snapTo(0f)
+                            wave.animateTo(1f, tween(700))
+                        }
+                        lc()
+                        do {
+                            val e = awaitPointerEvent()
+                            e.changes.forEach { it.consume() }
+                        } while (e.changes.any { it.pressed })
+                        return@awaitEachGesture
                     }
                     if (up != null) {
                         up.consume()
@@ -255,7 +279,7 @@ fun DrawScope.drawGlass(ui: Ui, radiusPx: Float, press: Float, selected: Boolean
 fun Modifier.plate(ui: Ui, radius: Dp = 28.dp): Modifier = drawBehind {
     val r = radius.toPx()
     drawRoundRect(
-        Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.36f), Color.Black.copy(alpha = 0.54f))),
+        Brush.verticalGradient(listOf(ui.scrim.copy(alpha = 0.36f), ui.scrim.copy(alpha = 0.54f))),
         cornerRadius = CornerRadius(r, r),
     )
     drawGlass(ui, r, 0f)

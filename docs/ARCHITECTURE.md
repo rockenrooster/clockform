@@ -33,6 +33,8 @@ If a contract needs to change, don't edit the shared file: say so in your final 
 | `theme/NebulaTheme.kt`, `assets/shaders/themes/nebula.frag` | Theme: Nebula |
 | `theme/AbyssTheme.kt`, `assets/shaders/themes/abyss.frag` | Theme: Abyss |
 | `theme/NeonRainTheme.kt`, `assets/shaders/themes/neon_rain.frag` | Theme: Neon Rain |
+| `theme/PrismTheme.kt`, `assets/shaders/themes/prism.frag` | Theme: Prism |
+| `theme/ForgeTheme.kt`, `assets/shaders/themes/forge.frag` | Theme: Forge |
 | `audio/**`, `haptics/**` | Sound & haptics |
 | `alarm/**` (incl. `RingActivity`, `RingService`, receivers, notifications) | Time & reliability |
 | `MainActivity.kt`, `ui/**`, launcher icon (`res/mipmap-anydpi/ic_launcher.xml`, `res/drawable/ic_launcher_*.xml`) | UI shell |
@@ -63,8 +65,15 @@ If a contract needs to change, don't edit the shared file: say so in your final 
 - `object AlarmRepository { fun init(context: Context); val alarms: StateFlow<List<Alarm>>; fun upsert(alarm: Alarm): Alarm
   /* id 0 = new */; fun delete(id: Int); fun setEnabled(id: Int, enabled: Boolean); fun nextTrigger(alarm: Alarm, nowMs: Long): Long }`
   — persists, reschedules on every change, keeps `SceneBus.nextAlarmAt` current. `init` also inits the two below.
-- `object TimerController { val state: StateFlow<TimerSnapshot>; fun start(durationMs: Long); fun pause(); fun resume();
-  fun reset(); fun addMs(ms: Long) }` — mirrors into `SceneBus.timer`.
+- `object TimerController` — SEVERAL TIMERS AT ONCE (max 8), each an independent `TimerSnapshot` with a unique `id`:
+  `val timers: StateFlow<List<TimerSnapshot>>` (creation order); `val focusedId: StateFlow<Int>` (0 = none; the one
+  the hero shows); `val state: StateFlow<TimerSnapshot>` (= the focused timer, compat);
+  `fun create(durationMs: Long, label: String = "", start: Boolean = true): Int` (returns id, focuses it);
+  `fun start(durationMs: Long)` (compat: starts the focused IDLE timer, else creates a new one); `fun focus(id: Int)`;
+  `fun pause(id: Int = focusedId.value)`; `fun resume(id: Int = focusedId.value)`; `fun reset(id: Int = focusedId.value)`;
+  `fun addMs(ms: Long, id: Int = focusedId.value)`; `fun remove(id: Int)`; `fun rename(id: Int, label: String)`.
+  Each running timer has its own exact alarm and ongoing notification; timers ending together ring together.
+  Mirrors into `SceneBus.timer` (focused) and `SceneBus.timers` (all).
 - `object StopwatchController { val state: StateFlow<StopwatchSnapshot>; fun start(); fun pause(); fun reset(); fun lap() }`
   — mirrors into `SceneBus.stopwatch`.
 - Components: `AlarmReceiver`, `BootReceiver`, `RingService`, `RingActivity` (hosts `ClockSurfaceView`, drives
@@ -107,6 +116,8 @@ battery saver lower quality. Rendering stops when not visible.
 | NEBULA | Event Horizon | Deep space: raymarched volumetric nebula, a black hole whose accretion disc is the seconds, lensing around the numerals. |
 | ABYSS | Abyss | Under the sea: caustics, god rays, bioluminescence, liquid-glass numerals, the timer as draining water. |
 | NEON_RAIN | Night Glass | Rain on a window over a neon city: droplets refracting bokeh, neon-tube numerals, wet reflections. |
+| PRISM | Prism | Bright daylight: white marble, cut-glass prisms, spectral caustics and rainbow dispersion; the one light theme. |
+| FORGE | Forge | Black iron and molten metal: glowing seams, pouring metal, embers, heat shimmer; numerals cast in liquid steel. |
 
 A theme = `ThemeSpec` (Kotlin) + one fragment shader. It must respond visibly to every uniform group:
 mode weights (each mode has its own composition inside the world), timer fraction/urgency/completion, stopwatch

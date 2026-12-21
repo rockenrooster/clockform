@@ -14,7 +14,7 @@ data class RingSession(
     /** Unique per fire; guards against starting the same ring twice. */
     val token: Long,
     val kind: RingKind,
-    /** The alarms ringing (empty for the timer). */
+    /** The alarms ringing (empty for timers). */
     val alarms: List<Alarm>,
     /** Label, or "Alarm" / "Timer". */
     val title: String,
@@ -31,6 +31,8 @@ data class RingSession(
     val firedElapsed: Long,
     /** How many times this alarm has been snoozed before this ring (0 = its first ring). */
     val snoozes: Int = 0,
+    /** The timers ringing (empty for alarms); several when they ended together. */
+    val timerIds: List<Int> = emptyList(),
 )
 
 /**

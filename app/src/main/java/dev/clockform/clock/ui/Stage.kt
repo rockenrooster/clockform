@@ -59,6 +59,9 @@ class StageState(initialMode: Mode) {
     val pager = ModePagerState(initialMode)
     var settingsOpen by mutableStateOf(false)
         private set
+    /** Settings was opened from the update pill: it scrolls to its Updates section. */
+    var settingsAtUpdates by mutableStateOf(false)
+        private set
     /** The alarm being edited (id 0 = new); null = editor closed. */
     var editing by mutableStateOf<Alarm?>(null)
         private set
@@ -77,9 +80,16 @@ class StageState(initialMode: Mode) {
         Fx.cue(Cue.PANEL_OPEN)
     }
 
+    /** The update pill: Settings, scrolled to Updates. */
+    fun openUpdates() {
+        settingsAtUpdates = true
+        openSettings()
+    }
+
     fun closeSettings() {
         if (!settingsOpen) return
         settingsOpen = false
+        settingsAtUpdates = false
         Fx.cue(Cue.PANEL_CLOSE)
     }
 
@@ -188,6 +198,9 @@ fun Stage(state: StageState, surface: View, onFpsCapChanged: () -> Unit) {
         Unit
     }
 
+    // The in-app updater: launch check on resume, install once a requested download is verified.
+    UpdateDriver()
+
     CompositionLocalProvider(LocalUi provides ui, LocalMotion provides settings.motion.coerceIn(0f, 1f)) {
         BoxWithConstraints(
             Modifier
@@ -266,7 +279,7 @@ fun Stage(state: StageState, surface: View, onFpsCapChanged: () -> Unit) {
             // touch, so nothing faded here can be hit).
             Box(Modifier.fillMaxSize().graphicsLayer { alpha = chrome.value }) {
                 ModeLayer(Mode.CLOCK.ordinal, pager) {
-                    ClockOverlay(frame, is24h, onOpenSettings = state::openSettings)
+                    ClockOverlay(frame, is24h, onOpenSettings = state::openSettings, onOpenUpdates = state::openUpdates)
                 }
                 ModeLayer(Mode.ALARM.ordinal, pager) {
                     AlarmOverlay(frame, is24h, onEdit = state::openEditor)
@@ -301,7 +314,10 @@ fun Stage(state: StageState, surface: View, onFpsCapChanged: () -> Unit) {
                     if (isNew) gate.onScheduled()
                 },
             )
-            SettingsPanelHost(open = state.settingsOpen, frame = frame, onClose = state::closeSettings)
+            SettingsPanelHost(
+                open = state.settingsOpen, frame = frame, onClose = state::closeSettings,
+                atUpdates = state.settingsAtUpdates,
+            )
             FullScreenPrompt(visible = state.fullScreenPrompt, frame = frame, onDismiss = { state.fullScreenPrompt = false })
         }
     }
@@ -350,9 +366,11 @@ internal fun timerDial(f: Frame): Dial {
         return Dial(cx, cy, r)
     }
     val controlsTop = f.height - f.chrome - TIMER_CONTROLS
-    val usable = controlsTop - f.top - 16.dp
+    // The timer capsule row sits above the dial in portrait.
+    val top = f.top + CAPSULE_ROW
+    val usable = controlsTop - top - 16.dp
     val r = max(min(f.width.value * 0.42f, usable.value * 0.5f - 8f), 88f).dp
-    val cy = f.heroY.coerceIn(f.top + 8.dp + r, max((f.top + 8.dp + r).value, (controlsTop - r - 8.dp).value).dp)
+    val cy = f.heroY.coerceIn(top + 8.dp + r, max((top + 8.dp + r).value, (controlsTop - r - 8.dp).value).dp)
     return Dial(f.width / 2, cy, r)
 }
 

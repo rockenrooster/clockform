@@ -23,6 +23,8 @@ internal abstract class ThemeVoice(protected val sr: Float) {
             ThemeId.NEBULA -> NebulaVoice(sr)
             ThemeId.ABYSS -> AbyssVoice(sr)
             ThemeId.NEON_RAIN -> NeonRainVoice(sr)
+            ThemeId.PRISM -> PrismVoice(sr)
+            ThemeId.FORGE -> ForgeVoice(sr)
         }
     }
 }

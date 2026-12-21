@@ -77,6 +77,8 @@ class AlarmVoice private constructor(
             .build()
 
         val focus = if (!isPreview && am != null) requestFocus(am, attrs) else null
+        if (!isPreview) Ringing.add(this)
+        var leadGain = if (isPreview) 1f else 0f
         val synth = AlarmSynth(sr.toFloat(), tone, if (isPreview) 60 else rampSeconds, if (isPreview) 0.97f else 0f)
         val block = 1024
         val l = FloatArray(block)
@@ -105,16 +107,23 @@ class AlarmVoice private constructor(
                     }
                     if (!out.float) outS = ShortArray(block * 2)
                 }
-                if (stopRequested && stopFade < 0f) stopFade = fadeOutSec
+                if (stopRequested && stopFade < 0f) { stopFade = fadeOutSec; Ringing.remove(this) }
                 if (isPreview && stopFade < 0f && elapsedSec >= previewSeconds - fadeOutSec) stopFade = fadeOutSec
 
                 synth.render(l, r, block)
                 if (!isPreview) levelValue = synth.level
 
                 val dt = block.toFloat() / sr
+                // Only the longest-ringing voice is audible; the others stay silent (still evolving) and take
+                // over with a crossfade when it stops, so simultaneous timers/alarms never stack or clash.
+                val lead0 = leadGain
+                val leadTarget = if (isPreview || Ringing.isLeader(this)) 1f else 0f
+                leadGain = if (leadTarget > leadGain) min(leadTarget, leadGain + dt / 1.2f) else max(leadTarget, leadGain - dt / 0.6f)
+                if (stopFade >= 0f && !isPreview) leadGain = lead0 // the stop fade handles the exit
+                val leadStep = (leadGain - lead0) / block
                 for (i in 0 until block) {
                     val t = elapsedSec + i.toFloat() / sr
-                    var g = previewGain
+                    var g = previewGain * (lead0 + leadStep * i)
                     if (isPreview) g *= min(1f, t / 0.35f)
                     if (stopFade >= 0f) g *= max(0f, (stopFade - i.toFloat() / sr) / fadeOutSec)
                     outF[2 * i] = l[i] * g
@@ -144,6 +153,7 @@ class AlarmVoice private constructor(
                 o.close()
             }
         } finally {
+            if (!isPreview) Ringing.remove(this)
             out?.close()
             if (focus != null && am != null) try { am.abandonAudioFocusRequest(focus) } catch (_: Throwable) { }
         }
@@ -192,6 +202,15 @@ class AlarmVoice private constructor(
         req
     } catch (_: Throwable) {
         null
+    }
+
+    /** Non-preview voices in start order; the first one is the audible leader. */
+    private object Ringing {
+        private val voices = ArrayList<AlarmVoice>(4)
+        @Volatile private var leader: AlarmVoice? = null
+        fun add(v: AlarmVoice) = synchronized(this) { if (v !in voices) voices.add(v); leader = voices.firstOrNull() }
+        fun remove(v: AlarmVoice) = synchronized(this) { voices.remove(v); leader = voices.firstOrNull() }
+        fun isLeader(v: AlarmVoice): Boolean = leader.let { it == null || it === v }
     }
 
     internal companion object {

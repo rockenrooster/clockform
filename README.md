@@ -32,6 +32,35 @@ awakening), timer (a visual of time running out, with a finale) and stopwatch (l
   on boot, time and timezone changes, a foreground ring service with a full-screen wake screen, snooze (9 min) and
   auto-silence.
 - No Material components, no downloaded assets, no third-party libraries beyond AndroidX Compose.
+- Updates itself from GitHub releases (see [Updates](#updates)).
+
+## Install
+
+On an Android 12 (or later) phone, download **`clockform.apk`** from the
+[latest release](https://github.com/rockenrooster/clockform/releases/latest)
+(direct link: <https://github.com/rockenrooster/clockform/releases/latest/download/clockform.apk>) and open it;
+Android asks once to allow installs from the browser. Each release lists its signing certificate's SHA-256 and a
+`clockform.apk.sha256` checksum.
+
+## Updates
+
+Installed copies update themselves from GitHub: when a newer build is out, a glowing pill appears by the settings
+bezel on the clock face, and **Settings → Updates** shows the build (with its notes) and *Download & install*. The
+APK downloads inside the app, is checked (size, SHA-256, same app, same signing key, newer build) and handed to
+Android's own installer, which asks to confirm; the first time only, Android asks to allow installs from ClockForm.
+The app asks GitHub when it opens (at most once a minute; *Check on launch* turns this off) or on *Check now*.
+Local builds (build number 0) never ask. The updater is the only part of ClockForm that uses the network.
+
+## Releases
+
+Every push to `main` runs `.github/workflows/release.yml`: it checks the theme shaders, runs the unit tests,
+builds the signed release and publishes it as release `build-<n>` (n = the commit count, which is also the
+`versionCode`) with `clockform.apk`, its `.sha256` and R8's `mapping.txt`. Signing uses the repository secrets
+`CF_KEYSTORE_BASE64`, `CF_KEYSTORE_PASSWORD`, `CF_KEY_ALIAS`, `CF_KEY_PASSWORD`, made once by
+`scripts\release-key.ps1` (it creates the keystore in the git-ignored `keys\` folder and sets the secrets through
+`gh`). Without the secrets the build is debug-signed and not published. Locally, `CF_BUILD_NUMBER`, `CF_COMMIT` and
+`CF_KEYSTORE`/`CF_KEYSTORE_PASSWORD`/`CF_KEY_ALIAS`/`CF_KEY_PASSWORD` do the same; without them a release build is
+debug-signed with build number 0.
 
 ## Build
 
@@ -41,7 +70,7 @@ Requirements: JDK 17, Android SDK (compileSdk 37), Vulkan SDK `glslangValidator`
 scripts\build.ps1                    # debug APK (dev.clockform.clock.debug)
 scripts\build.ps1 -Config staging    # R8, not debuggable: judge smoothness with this
 scripts\check-shaders.ps1            # validate every theme shader at all quality levels
-.\gradlew.bat :app:testDebugUnitTest # alarm scheduling tests (repeat days, DST, snooze)
+.\gradlew.bat :app:testDebugUnitTest # alarm scheduling, timer book and updater tests
 ```
 
 ## Test on the emulator

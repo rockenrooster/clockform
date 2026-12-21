@@ -17,3 +17,18 @@ Architecture, contracts and package ownership: `docs/ARCHITECTURE.md`. Shader un
 - No downloaded assets: system fonts, synthesised audio, shader imagery.
 - Zero per-frame allocations in the GL loop and the audio threads.
 - Shut the emulator down when not testing. Never touch the owner's phones without being asked.
+
+## Releases and the in-app updater
+- Public repository `rockenrooster/clockform`. `.github/workflows/release.yml`: every push to `main` checks the theme
+  shaders, runs the unit tests and publishes release `build-<commit count>` with `clockform.apk` (+ `.sha256`,
+  `mapping.txt`); `versionCode` = that build number (`CF_BUILD_NUMBER`; local builds are 0 and never ask GitHub).
+- In-app updater: `update/` (ported from Trueform, `..\Trueform\docs\in-app-updater.md`, by way of Skyform) and
+  `ui/UpdateUi.kt` (pill by the settings bezel, Settings → Updates). It is the only network use in the app.
+- Signing: secrets `CF_KEYSTORE_BASE64`/`CF_KEYSTORE_PASSWORD`/`CF_KEY_ALIAS`/`CF_KEY_PASSWORD`, made once by
+  `scripts\release-key.ps1` (keystore in `keys\`). Never change the package id or the signing key, never let a build
+  make a new key.
+- **Push only when the owner asks.** A push to `main` publishes a release that installed copies offer as an update.
+- Never read, print, copy or commit anything under `keys\`. The repository is public: no device serials, tokens or
+  owner details anywhere in it.
+- Test updates with release builds (install the previous release from GitHub, then update it in the app): a debug or
+  differently signed copy is refused ("signed with another key").

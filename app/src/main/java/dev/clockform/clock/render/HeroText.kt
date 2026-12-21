@@ -561,7 +561,10 @@ internal class HeroText {
                 mt.main.add2(((total / 60L) % 60L).toInt())
                 mt.main.add(':')
                 mt.main.add2((total % 60L).toInt())
-                if (preview < 0L) when (snap.state) {
+                // Other timers (never the focused one, which the hero shows) take the label line when there are any.
+                if (appendOtherTimers(mt.sec, s)) {
+                    // shown
+                } else if (preview < 0L) when (snap.state) {
                     TimerSnapshot.State.RUNNING -> {
                         val end = s.nowWall + rem
                         val local = end + s.offsetAt(end)
@@ -588,6 +591,66 @@ internal class HeroText {
                 }
             }
         }
+    }
+
+    /**
+     * The non-focused, non-idle timers, soonest end first (ringing, then running, then paused), e.g.
+     * "TEA 2:31 · 8:02 · +2". False when there are none. Allocation-free.
+     */
+    private fun appendOtherTimers(run: TextRun, s: SceneInputs): Boolean {
+        val list = s.timers
+        val focus = s.timerSnap.id
+        val now = s.nowElapsed
+        var count = 0
+        var best1 = -1
+        var best2 = -1
+        var k1 = Long.MAX_VALUE
+        var k2 = Long.MAX_VALUE
+        for (i in 0 until list.size) {
+            val t = list[i]
+            if (t.id == focus || t.state == TimerSnapshot.State.IDLE) continue
+            count++
+            val key = when (t.state) {
+                TimerSnapshot.State.RINGING -> -1L
+                TimerSnapshot.State.RUNNING -> t.remainingAt(now)
+                else -> 1_000_000_000_000L + t.remainingAt(now)
+            }
+            if (key < k1) {
+                best2 = best1; k2 = k1; best1 = i; k1 = key
+            } else if (key < k2) {
+                best2 = i; k2 = key
+            }
+        }
+        if (count == 0) return false
+        appendTimer(run, list[best1], now)
+        if (best2 >= 0) { run.addStr(" \u00B7 "); appendTimer(run, list[best2], now) }
+        if (count > 2) { run.addStr(" \u00B7 +"); run.addInt(count - 2) }
+        return true
+    }
+
+    private fun appendTimer(run: TextRun, t: TimerSnapshot, now: Long) {
+        val label = t.label
+        var n = 0
+        var i = 0
+        while (i < label.length && n < 8) {
+            val c = label[i]
+            if (!c.isWhitespace() || n > 0) { run.add(c.uppercaseChar()); n++ }
+            i++
+        }
+        if (n > 0) run.add(' ')
+        if (t.state == TimerSnapshot.State.RINGING) {
+            run.addStr("DONE")
+            return
+        }
+        val total = (t.remainingAt(now) + 999L) / 1000L
+        val hh = total / 3600L
+        if (hh > 0L) {
+            run.addInt(hh); run.add(':'); run.add2(((total / 60L) % 60L).toInt())
+        } else {
+            run.addInt(total / 60L)
+        }
+        run.add(':')
+        run.add2((total % 60L).toInt())
     }
 
     /** H:MM or HH:MM; 12-hour marker goes to [tag] (or after a space in [run] when tag is null). */
@@ -827,16 +890,18 @@ internal class HeroText {
                 tcx = pen + adv * 0.5f
                 tcy = baseY - cap * 0.5f
                 gS = eScale; gOffX = eOffX; gOffY = eOffY
-                layer.alpha = weight * eAlpha
                 layer.phase = 0f
                 layer.glow = phaseFloor
                 layer.id = fract(0.29f + r * 0.618034f)
                 layer.kind = 4f
                 layer.t = blurAtlas
-                clipScreen(layer, -1e6f, baseY - cap * 1.3f, 1e6f, baseY + cap * 0.3f)
-                glyphQuad(layer, atlas, g0, -1, pen, baseY, em, -frac * dist, 1f, 0f)
-                glyphQuad(layer, atlas, g1, -1, pen, baseY, em, (1f - frac) * dist, 1f, 0f)
                 layer.noClip()
+                // A drum of digits, no clip: the neighbours above and below compress and erode away smoothly.
+                val radius = cap * DRUM_RADIUS
+                for (k in -1..2) {
+                    val gk = glyphOf(atlas, '0' + Math.floorMod(d0 + k, 10), true)
+                    if (gk >= 0) drumGlyph(layer, atlas, gk, pen, baseY, em, cap, radius, (k - frac) * DRUM_STEP, weight * eAlpha)
+                }
             }
             pen += adv
         }
@@ -879,12 +944,12 @@ internal class HeroText {
         }
         when (motion) {
             NumeralMotion.ROLL -> {
-                val d = cap * 1.2f
-                clipScreen(layer, -1e6f, baseY - cap * 1.3f, 1e6f, baseY + cap * 0.3f)
-                layer.alpha = alphaMode * (1f - Ease.smoothstep(0.15f, 0.85f, pr))
-                glyphQuad(layer, atlas, gO, -1, penX, baseY, em, -pr * d, 1f, 0f)
-                layer.alpha = alphaMode * Ease.smoothstep(0.1f, 0.75f, pr)
-                glyphQuad(layer, atlas, gN, -1, penX, baseY, em, (1f - pr) * d, 1f, 0f)
+                // Odometer drum: the old digit turns up and away, the new one turns in from below (overshoot = the
+                // drum rocking past centre). Unclipped: digits compress and erode to nothing before the horizon.
+                val r = cap * DRUM_RADIUS
+                // Step = the erosion horizon, so the incoming digit starts and the outgoing one ends fully invisible.
+                drumGlyph(layer, atlas, gO, penX, baseY, em, cap, r, -pr * DRUM_FADE1, alphaMode)
+                drumGlyph(layer, atlas, gN, penX, baseY, em, cap, r, (1f - pr) * DRUM_FADE1, alphaMode)
             }
             NumeralMotion.FLIP -> {
                 val tier = atlas.tier(gN)
@@ -936,6 +1001,23 @@ internal class HeroText {
             }
         }
         layer.noClip()
+    }
+
+    /**
+     * One digit on a drum at angle [theta] (radians, positive = below the centre line): offset by r·sin, compressed
+     * vertically by cos, and eroded (alpha by SDF erosion) to nothing well before the horizon, so nothing is ever
+     * clipped or cut.
+     */
+    private fun drumGlyph(
+        layer: TextLayer, atlas: AtlasData, g: Int, penX: Float, baseY: Float, em: Float, cap: Float,
+        radius: Float, theta: Float, alpha: Float,
+    ) {
+        val fade = 1f - Ease.smoothstep(DRUM_FADE0, DRUM_FADE1, abs(theta))
+        val c = cos(theta)
+        if (fade <= 0.002f || c <= 0.05f) return
+        layer.alpha = alpha * fade
+        val off = radius * sin(theta)
+        glyphQuad(layer, atlas, g, -1, penX, baseY, em, off, c, baseY - cap * 0.5f + off)
     }
 
     // Surface-pixel transform: per-glyph scale/offset about (tcx, tcy), then the group scale about the hero centre.
@@ -1001,6 +1083,11 @@ internal class HeroText {
         private const val SWEEP_TIME = 0.5f
         private const val REVEAL_TIME = 0.45f
         private const val REVEAL_STAGGER = 0.03f
+        /** Digit drum (ROLL motion and stopwatch reels): angle between digits, radius in cap heights, erosion band. */
+        private const val DRUM_STEP = 0.9f
+        private const val DRUM_RADIUS = 1.25f
+        private const val DRUM_FADE0 = 0.45f
+        private const val DRUM_FADE1 = 1.05f
         /** Cross-roll of a label digit that changed (s). */
         private const val ROLL_TIME = 0.24f
         /** Puff particles at ULTRA (scaled by quality) for hero digits and small digits. */

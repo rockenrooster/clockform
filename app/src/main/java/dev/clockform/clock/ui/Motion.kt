@@ -14,6 +14,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.rotate
 import kotlinx.coroutines.delay
 
 // The choreography layer: every entrance, exit and flourish scales with Settings.motion
@@ -74,4 +79,25 @@ fun Modifier.cascade(index: Int, from: Float = 1f): Modifier {
 @Composable
 fun Stagger(index: Int, content: @Composable () -> Unit) {
     Box(Modifier.cascade(index)) { content() }
+}
+
+/** Glass shards bursting from a deleted slip: deterministic per alarm, flung outward and spinning as they fade. */
+internal fun DrawScope.shatter(accent: Color, ink: Color, d: Float, seed: Int) {
+    var r = (seed * 1103515245 + 12345) and 0x7FFFFFFF
+    fun rnd(): Float { r = (r * 1103515245 + 12345) and 0x7FFFFFFF; return (r % 10000) / 10000f }
+    val fade = (1f - d).coerceIn(0f, 1f)
+    for (i in 0 until 14) {
+        val ox = rnd() * size.width
+        val oy = rnd() * size.height
+        val vx = (rnd() - 0.3f) * size.width * 0.9f
+        val vy = (rnd() - 0.5f) * size.height * 2.2f
+        val s = (4f + rnd() * 10f) * density
+        val c = Offset(ox + vx * d, oy + vy * d + 60f * density * d * d)
+        rotate(rnd() * 360f + d * 400f, c) {
+            drawRect(
+                (if (i % 3 == 0) ink else accent).copy(alpha = 0.7f * fade),
+                topLeft = Offset(c.x - s / 2f, c.y - s / 3f), size = Size(s, s * 0.66f),
+            )
+        }
+    }
 }

@@ -8,7 +8,7 @@ import java.util.concurrent.ConcurrentLinkedQueue
 enum class Mode { CLOCK, ALARM, TIMER, STOPWATCH }
 
 /** Radically different worlds, not palettes. Index = uTheme in shaders (unused by themes themselves). */
-enum class ThemeId { ORRERY, NEBULA, ABYSS, NEON_RAIN }
+enum class ThemeId { ORRERY, NEBULA, ABYSS, NEON_RAIN, PRISM, FORGE }
 
 /** Graphics quality. Engine: render scale, bloom mips, particle counts, shader loop counts (uQuality = ordinal). */
 enum class Quality { LOW, MEDIUM, HIGH, ULTRA }
@@ -45,7 +45,8 @@ enum class Cue {
 
 /** Melodic alarm voices with long atmospheric build-ups (synthesised in alarm audio, never sample files). */
 enum class AlarmTone(val title: String) {
-    DAWN("First Light"), CELESTA("Celesta Orbit"), TIDE("Tidal Bells"), NEON("Night Drive"), HOROLOGY("Grand Complication")
+    DAWN("First Light"), CELESTA("Celesta Orbit"), TIDE("Tidal Bells"), NEON("Night Drive"), HOROLOGY("Grand Complication"),
+    GLASS("Glass Harmonics"), EMBER("Ember Rise")
 }
 
 /** Days are a bitmask, Monday = bit 0 ... Sunday = bit 6. 0 = one-shot (next occurrence of hour:minute). */
@@ -68,6 +69,10 @@ data class Alarm(
 
 /** Timer state. Times are SystemClock.elapsedRealtime() millis so they survive sleep and wall-clock changes. */
 data class TimerSnapshot(
+    /** Unique per timer (several can run at once); 0 = none. */
+    val id: Int = 0,
+    /** Optional user label, e.g. "Tea". */
+    val label: String = "",
     val state: State = State.IDLE,
     /** The full length set by the user. */
     val durationMs: Long = 0L,
@@ -127,7 +132,10 @@ object SceneBus {
     @Volatile var motion: Float = 1f
     @Volatile var use24h: Boolean = false
 
+    /** The focused timer (the one the hero shows and uTimer describes). */
     @Volatile var timer: TimerSnapshot = TimerSnapshot()
+    /** Every timer, focused one included, in creation order. Several may run at once. */
+    @Volatile var timers: List<TimerSnapshot> = emptyList()
     @Volatile var stopwatch: StopwatchSnapshot = StopwatchSnapshot()
     /** Epoch millis of the next enabled alarm, 0 = none. */
     @Volatile var nextAlarmAt: Long = 0L

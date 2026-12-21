@@ -1,5 +1,6 @@
 package dev.clockform.clock.alarm
 
+import android.app.ActivityManager
 import android.app.Notification
 import android.app.Service
 import android.content.Context
@@ -23,6 +24,7 @@ import dev.clockform.clock.core.AlarmTone
 import dev.clockform.clock.core.SceneBus
 import dev.clockform.clock.core.SettingsStore
 import dev.clockform.clock.core.ThemeId
+import dev.clockform.clock.core.TimerSnapshot
 import dev.clockform.clock.haptics.Haptics
 import java.time.ZoneId
 
@@ -54,6 +56,8 @@ class RingService : Service() {
         const val TIMER_SILENCE_MS = 5 * 60_000L
         private const val MERGE_WINDOW_MS = 60_000L
         private const val TICK_MS = 100L
+        /** How long a quiet ring notification waits for the directly launched ring screen before going full-screen. */
+        private const val ESCALATE_MS = 1_500L
         private const val TIMER_RAMP_SECONDS = 3
         /** SceneBus.ringing is 0 only when nothing rings. */
         private const val MIN_RINGING = 0.002f
@@ -65,12 +69,13 @@ class RingService : Service() {
         internal fun ringAlarms(context: Context, ids: IntArray, snoozed: Boolean) =
             launch(context, ringIntent(context, RingKind.ALARM, ids, snoozed))
 
-        internal fun ringTimer(context: Context) =
-            launch(context, ringIntent(context, RingKind.TIMER, IntArray(0), false))
+        /** Timers [ids] just finished (ended together: they ring as one). */
+        internal fun ringTimers(context: Context, ids: IntArray) =
+            launch(context, ringIntent(context, RingKind.TIMER, ids, false))
 
-        /** The timer was handled elsewhere (reset, restarted, +1 min): silence its ring without side effects. */
-        internal fun endTimerQuietly() {
-            instance?.endTimerQuietlyInternal()
+        /** Timer [timerId] was handled elsewhere (reset, restarted, removed): stop ringing it without side effects. */
+        internal fun endTimerQuietly(timerId: Int) {
+            instance?.endTimerQuietlyInternal(timerId)
         }
 
         private fun ringIntent(context: Context, kind: RingKind, ids: IntArray, snoozed: Boolean): Intent =
@@ -131,20 +136,41 @@ class RingService : Service() {
                         snoozes = snoozes,
                     )
                 }
-                RingKind.TIMER -> RingSession(
-                    token = token,
-                    kind = kind,
-                    alarms = emptyList(),
-                    title = context.getString(R.string.timer_done),
-                    subtitle = context.getString(R.string.timer_running, TimeText.duration(TimerController.state.value.durationMs)),
-                    minuteOfDay = -1,
-                    tone = timerTone(appTheme),
-                    rampSeconds = TIMER_RAMP_SECONDS,
-                    vibrate = true,
-                    theme = appTheme,
-                    firedElapsed = firedElapsed,
-                )
+                RingKind.TIMER -> {
+                    val ids = intent.getIntArrayExtra(EXTRA_IDS)?.toList().orEmpty()
+                    val rung = ringingTimers(ids)
+                    if (rung.isEmpty()) return null
+                    val (title, subtitle) = timerTexts(context, rung)
+                    RingSession(
+                        token = token,
+                        kind = kind,
+                        alarms = emptyList(),
+                        title = title,
+                        subtitle = subtitle,
+                        minuteOfDay = -1,
+                        tone = timerTone(appTheme),
+                        rampSeconds = TIMER_RAMP_SECONDS,
+                        vibrate = true,
+                        theme = appTheme,
+                        firedElapsed = firedElapsed,
+                        timerIds = rung.map { it.id },
+                    )
+                }
             }
+        }
+
+        /** The timers among [ids] that are still ringing. */
+        private fun ringingTimers(ids: List<Int>): List<TimerSnapshot> =
+            ids.distinct().mapNotNull { TimerController.get(it) }.filter { it.state == TimerSnapshot.State.RINGING }
+
+        /** One timer: its label (or "Time's up") over its length. Several: "Time's up" over their names. */
+        private fun timerTexts(context: Context, rung: List<TimerSnapshot>): Pair<String, String> {
+            val done = context.getString(R.string.timer_done)
+            if (rung.size == 1) {
+                val t = rung[0]
+                return t.label.ifBlank { done } to context.getString(R.string.timer_running, TimeText.duration(t.durationMs))
+            }
+            return done to rung.joinToString(" · ") { Notifications.timerName(context, it) }
         }
 
         /** Snoozes so far per alarm id, for the ring screen's caption (in memory; "snoozed" if the process died). */
@@ -161,6 +187,8 @@ class RingService : Service() {
             ThemeId.NEBULA -> AlarmTone.CELESTA
             ThemeId.ABYSS -> AlarmTone.TIDE
             ThemeId.NEON_RAIN -> AlarmTone.NEON
+            ThemeId.PRISM -> AlarmTone.GLASS
+            ThemeId.FORGE -> AlarmTone.EMBER
         }
     }
 
@@ -184,6 +212,7 @@ class RingService : Service() {
     private val queue = ArrayDeque<RingSession>()
     private var isForeground = false
     private var lastStartId = 0
+    private var notice = Notifications.RingNotice.FULL_SCREEN
 
     private val alarmAttributes: AudioAttributes = AudioAttributes.Builder()
         .setUsage(AudioAttributes.USAGE_ALARM)
@@ -217,12 +246,15 @@ class RingService : Service() {
         current = null
         if (a != null) {
             stopSound(a)
-            if (a.session.kind == RingKind.TIMER) TimerController.onRingEnded()
+            if (a.session.kind == RingKind.TIMER) TimerController.silenceRung(a.session.timerIds, missed = false)
         }
+        // Timers waiting their turn are in RINGING state too: don't leave them stuck there.
+        for (q in queue) if (q.kind == RingKind.TIMER) TimerController.silenceRung(q.timerIds, missed = false)
         queue.clear()
         handler.removeCallbacksAndMessages(null)
         RingState.levelSource = null
         RingState.publish(null)
+        try { Haptics.alarmPulse(0f) } catch (_: Throwable) { }
         SceneBus.ringing = 0f
         SceneBus.ringingMinuteOfDay = -1
         releaseWakeLock()
@@ -247,12 +279,24 @@ class RingService : Service() {
     internal fun snoozeOrExtend() =
         end(if (current?.session?.kind == RingKind.TIMER) EndReason.ADD_MINUTE else EndReason.SNOOZE)
 
-    private fun endTimerQuietlyInternal() {
-        queue.removeAll { it.kind == RingKind.TIMER }
-        if (current?.session?.kind == RingKind.TIMER) {
+    private fun endTimerQuietlyInternal(timerId: Int) {
+        // Drop it from waiting sessions (and drop sessions left empty).
+        val waiting = queue.map { q ->
+            if (q.kind == RingKind.TIMER && timerId in q.timerIds) q.copy(timerIds = q.timerIds - timerId) else q
+        }.filterNot { it.kind == RingKind.TIMER && it.timerIds.isEmpty() }
+        queue.clear()
+        queue.addAll(waiting)
+
+        val a = current ?: return
+        if (a.session.kind != RingKind.TIMER || timerId !in a.session.timerIds) return
+        val remaining = a.session.timerIds - timerId
+        if (remaining.isEmpty()) {
             stopActive(EndReason.QUIET)
             next()
+            return
         }
+        // Others that ended with it keep ringing, renamed.
+        retitleTimers(a, remaining)
     }
 
     // ---- sessions ----
@@ -263,6 +307,13 @@ class RingService : Service() {
             a == null -> begin(session)
             a.session.kind == RingKind.ALARM && session.kind == RingKind.ALARM &&
                 session.firedElapsed - a.startedElapsed < MERGE_WINDOW_MS -> merge(a, session)
+            // Another timer finished while one rings: they ring together (named together).
+            a.session.kind == RingKind.TIMER && session.kind == RingKind.TIMER -> {
+                retitleTimers(a, (a.session.timerIds + session.timerIds).distinct())
+                // The newcomer gets its full ring time before the shared auto-silence.
+                handler.removeCallbacks(silencer)
+                handler.postDelayed(silencer, TIMER_SILENCE_MS)
+            }
             a.session.kind == RingKind.TIMER && session.kind == RingKind.ALARM -> {
                 // An alarm outranks a finished timer: the timer is reported, the alarm takes the stage.
                 stopActive(EndReason.PREEMPTED)
@@ -280,16 +331,28 @@ class RingService : Service() {
             vibrate = a.session.vibrate || extra.vibrate,
         )
         RingState.publish(a.session)
-        promote(Notifications.ring(this, a.session))
-        showRingScreen()
+        present(a.session)
+    }
+
+    /** Points timer session [a] at [ids] (still ringing ones only) and refreshes its names everywhere. */
+    private fun retitleTimers(a: Active, ids: List<Int>) {
+        val rung = ringingTimers(ids)
+        if (rung.isEmpty()) {
+            stopActive(EndReason.QUIET)
+            next()
+            return
+        }
+        val (title, subtitle) = timerTexts(this, rung)
+        a.session = a.session.copy(timerIds = rung.map { it.id }, title = title, subtitle = subtitle)
+        RingState.publish(a.session)
+        present(a.session)
     }
 
     private fun begin(session: RingSession) {
         val a = Active(session)
         current = a
         acquireWakeLock()
-        promote(Notifications.ring(this, session))
-        showRingScreen()
+        present(session)
         if (isInCall()) enterCall(a) else startVoice(a)
         RingState.levelSource = { levelOf(a) }
         RingState.publish(session)
@@ -333,12 +396,9 @@ class RingService : Service() {
                 EndReason.QUIET -> Unit
             }
             RingKind.TIMER -> when (reason) {
-                EndReason.ADD_MINUTE, EndReason.SNOOZE -> TimerController.addMs(60_000L)
-                EndReason.TIMEOUT, EndReason.PREEMPTED -> {
-                    TimerController.onRingEnded()
-                    Notifications.postMissedTimer(this, TimerController.state.value.durationMs)
-                }
-                EndReason.DISMISS -> TimerController.onRingEnded()
+                EndReason.ADD_MINUTE, EndReason.SNOOZE -> TimerController.restartRung(s.timerIds, 60_000L)
+                EndReason.TIMEOUT, EndReason.PREEMPTED -> TimerController.silenceRung(s.timerIds, missed = true)
+                EndReason.DISMISS -> TimerController.dismissRung(s.timerIds)
                 EndReason.QUIET -> Unit
             }
         }
@@ -354,8 +414,7 @@ class RingService : Service() {
                 if (s.kind == RingKind.ALARM) {
                     s.alarms.forEach { Notifications.postMissedAlarm(this, it) }
                 } else {
-                    TimerController.onRingEnded()
-                    Notifications.postMissedTimer(this, TimerController.state.value.durationMs)
+                    TimerController.silenceRung(s.timerIds, missed = true)
                 }
                 continue
             }
@@ -370,8 +429,11 @@ class RingService : Service() {
         if (instance === this) instance = null
         handler.removeCallbacks(ticker)
         handler.removeCallbacks(silencer)
+        handler.removeCallbacks(escalate)
+        notice = Notifications.RingNotice.FULL_SCREEN
         RingState.levelSource = null
         RingState.publish(null)
+        try { Haptics.alarmPulse(0f) } catch (_: Throwable) { }
         SceneBus.ringing = 0f
         SceneBus.ringingMinuteOfDay = -1
         releaseWakeLock()
@@ -438,6 +500,8 @@ class RingService : Service() {
     }
 
     private fun stopVoice(a: Active) {
+        // The wake vibration loops until told to stop: stop it with the sound (dismiss, snooze, timeout, a call).
+        try { Haptics.alarmPulse(0f) } catch (t: Throwable) { Log.w(TAG, "alarm pulse stop failed", t) }
         try { a.voice?.stop() } catch (t: Throwable) { Log.w(TAG, "voice stop failed", t) }
         a.voice = null
         try { a.ringtone?.stop() } catch (_: Exception) { }
@@ -494,6 +558,52 @@ class RingService : Service() {
         a.inCall = false
         try { a.callTone?.release() } catch (_: Exception) { }
         a.callTone = null
+    }
+
+    /**
+     * Posts the ring notification at the right loudness and brings up the ring screen. With our ring screen on
+     * top (or about to be: the app is visible, so the direct launch below succeeds) the notification goes to the
+     * quiet channel: a heads-up would only duplicate the controls over the scene. If the screen has not appeared
+     * after [ESCALATE_MS], it is re-posted with the full-screen intent. Otherwise (asleep, locked, another app)
+     * the full-screen intent is the way in.
+     */
+    private fun present(session: RingSession) {
+        handler.removeCallbacks(escalate)
+        val screenUp = RingActivity.visible
+        val launching = !screenUp && appVisible()
+        notice = if (screenUp || launching) Notifications.RingNotice.QUIET else Notifications.RingNotice.FULL_SCREEN
+        promote(Notifications.ring(this, session, notice))
+        showRingScreen()
+        if (launching) handler.postDelayed(escalate, ESCALATE_MS)
+    }
+
+    private val escalate = Runnable {
+        val a = current ?: return@Runnable
+        if (RingActivity.visible) return@Runnable
+        notice = Notifications.RingNotice.FULL_SCREEN
+        promote(Notifications.ring(this, a.session, notice))
+    }
+
+    /**
+     * The ring screen became visible (quiet notification) or was left while still ringing (heads-up again, but no
+     * full-screen intent, so leaving it never relaunches it in a loop).
+     */
+    internal fun onRingScreenVisible(visible: Boolean) {
+        val a = current ?: return
+        handler.removeCallbacks(escalate)
+        val want = if (visible) Notifications.RingNotice.QUIET else Notifications.RingNotice.HEADS_UP
+        if (want == notice) return
+        notice = want
+        promote(Notifications.ring(this, a.session, want))
+    }
+
+    /** True while one of our activities is in the foreground (visible and resumed or about to be). */
+    private fun appVisible(): Boolean = try {
+        val info = ActivityManager.RunningAppProcessInfo()
+        ActivityManager.getMyMemoryState(info)
+        info.importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+    } catch (_: Exception) {
+        false
     }
 
     /**

@@ -22,13 +22,19 @@ import dev.clockform.clock.core.TimerSnapshot
  */
 object Notifications {
     const val CHANNEL_RINGING = "ringing"
+    /** The same ring, posted without heads-up while our own ring screen is on top (it has the controls). */
+    const val CHANNEL_RINGING_QUIET = "ringing_quiet"
     const val CHANNEL_TIMER = "timer"
     const val CHANNEL_STOPWATCH = "stopwatch"
     const val CHANNEL_UPCOMING = "upcoming"
     const val CHANNEL_MISSED = "missed"
 
     internal const val ID_RING = 1
-    internal const val ID_TIMER = 2
+    /** The single-timer build's notification id (only cancelled now). */
+    private const val ID_TIMER_LEGACY = 2
+    private const val TAG_TIMER = "timer"
+    private const val TAG_TIMER_SUMMARY = "timer_summary"
+    private const val GROUP_TIMERS = "dev.clockform.clock.TIMERS"
     internal const val ID_STOPWATCH = 3
     private const val TAG_SNOOZED = "snoozed"
     private const val TAG_MISSED = "missed"
@@ -40,6 +46,12 @@ object Notifications {
             description = context.getString(R.string.channel_ringing_desc)
             setSound(null, null)           // we synthesise our own alarm voice on the alarm stream
             enableVibration(false)         // and drive vibration in sync with it
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        val ringingQuiet = NotificationChannel(CHANNEL_RINGING_QUIET, context.getString(R.string.channel_ringing_quiet), NotificationManager.IMPORTANCE_LOW).apply {
+            setSound(null, null)
+            enableVibration(false)
             setShowBadge(false)
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
@@ -56,7 +68,7 @@ object Notifications {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val missed = NotificationChannel(CHANNEL_MISSED, context.getString(R.string.channel_missed), NotificationManager.IMPORTANCE_DEFAULT)
-        nm.createNotificationChannels(listOf(ringing, timer, stopwatch, upcoming, missed))
+        nm.createNotificationChannels(listOf(ringing, ringingQuiet, timer, stopwatch, upcoming, missed))
     }
 
     /** Whether a ringing alarm may take over the screen (API 34+ lets the user revoke USE_FULL_SCREEN_INTENT). */
@@ -73,24 +85,35 @@ object Notifications {
 
     // ---- ringing ----
 
-    /** The foreground notification of [RingService]: full-screen intent to [RingActivity] plus the two actions. */
-    internal fun ring(context: Context, session: RingSession): Notification =
-        ringBuilder(context, session, ringActivityIntent(context, null)).build()
+    /** How loudly the ring notification presents itself. */
+    internal enum class RingNotice {
+        /** Full-screen intent (from sleep / lock screen; a heads-up while the device is in use). */
+        FULL_SCREEN,
+        /** Heads-up only: the ring screen was shown and then left (no relaunch loop). */
+        HEADS_UP,
+        /** Shade only: our ring screen is on top and already has the controls. */
+        QUIET,
+    }
+
+    /** The foreground notification of [RingService]: [RingActivity] as full-screen/content intent plus the actions. */
+    internal fun ring(context: Context, session: RingSession, notice: RingNotice = RingNotice.FULL_SCREEN): Notification =
+        ringBuilder(context, session, ringActivityIntent(context, null), notice).build()
 
     /**
      * Posted by the receiver when the ring service could not be started from the background: the full-screen
      * activity starts the service itself once visible. Actions still work without the service.
      */
     internal fun postRingFallback(context: Context, session: RingSession, ringIntent: Intent) {
-        val n = ringBuilder(context, session, ringActivityIntent(context, ringIntent)).build()
+        val n = ringBuilder(context, session, ringActivityIntent(context, ringIntent), RingNotice.FULL_SCREEN).build()
         notify(context, null, ID_RING, n)
     }
 
     internal fun cancelRing(context: Context) = cancel(context, null, ID_RING)
 
-    private fun ringBuilder(context: Context, s: RingSession, fullScreen: PendingIntent): Notification.Builder {
+    private fun ringBuilder(context: Context, s: RingSession, fullScreen: PendingIntent, notice: RingNotice): Notification.Builder {
         val isTimer = s.kind == RingKind.TIMER
-        val b = Notification.Builder(context, CHANNEL_RINGING)
+        val channel = if (notice == RingNotice.QUIET) CHANNEL_RINGING_QUIET else CHANNEL_RINGING
+        val b = Notification.Builder(context, channel)
             .setSmallIcon(if (isTimer) R.drawable.ic_stat_timer else R.drawable.ic_stat_alarm)
             .setContentTitle(s.title)
             .setContentText(s.subtitle)
@@ -100,10 +123,11 @@ object Notifications {
             .setAutoCancel(false)
             .setShowWhen(false)
             .setLocalOnly(true)
-            .setFullScreenIntent(fullScreen, true)
             .setContentIntent(fullScreen)
             .setForegroundServiceBehavior(Notification.FOREGROUND_SERVICE_IMMEDIATE)
-        val ids = s.alarms.map { it.id }.toIntArray()
+        if (notice == RingNotice.FULL_SCREEN) b.setFullScreenIntent(fullScreen, true)
+        if (notice == RingNotice.QUIET) b.setOnlyAlertOnce(true)
+        val ids = if (isTimer) s.timerIds.toIntArray() else s.alarms.map { it.id }.toIntArray()
         if (isTimer) {
             b.addAction(action(context, R.drawable.ic_stat_timer, R.string.action_add_minute, AlarmReceiver.ACTION_RING_SNOOZE, AlarmScheduler.REQ_RING_SNOOZE, s.kind, ids))
             b.addAction(action(context, R.drawable.ic_stat_alarm, R.string.action_stop, AlarmReceiver.ACTION_RING_DISMISS, AlarmScheduler.REQ_RING_DISMISS, s.kind, ids))
@@ -139,60 +163,105 @@ object Notifications {
         return Notification.Action.Builder(Icon.createWithResource(context, icon), context.getString(title), pi).build()
     }
 
-    // ---- timer ----
+    // ---- timers (one notification per running or paused timer, grouped) ----
 
-    /** Keeps the ongoing timer notification in step with [s] (RUNNING: live countdown chronometer). */
+    private fun timerAction(context: Context, title: Int, action: String, reqBase: Int, timerId: Int): Notification.Action {
+        val intent = Intent(context, AlarmReceiver::class.java)
+            .setAction(action)
+            .putExtra(AlarmReceiver.EXTRA_TIMER_ID, timerId)
+        val pi = PendingIntent.getBroadcast(context, reqBase + timerId, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_stat_timer), context.getString(title), pi).build()
+    }
+
+    /** "Tea" or "5:00 timer": how a timer is named in notifications and on the ring screen. */
+    internal fun timerName(context: Context, t: TimerSnapshot): String =
+        t.label.ifBlank { context.getString(R.string.timer_running, TimeText.duration(t.durationMs)) }
+
+    /** Keeps timer [s]'s ongoing notification in step with it (RUNNING: live countdown chronometer). */
     internal fun updateTimer(context: Context, s: TimerSnapshot, endWall: Long) {
+        val title = s.label.ifBlank { context.getString(R.string.timer_title) }
         when (s.state) {
             TimerSnapshot.State.RUNNING -> {
-                val n = timerBuilder(context, s)
+                val n = timerBuilder(context, s, title)
                     .setWhen(endWall)
                     .setShowWhen(true)
                     .setUsesChronometer(true)
                     .setChronometerCountDown(true)
                     .setContentText(context.getString(R.string.timer_running, TimeText.duration(s.durationMs)))
-                    .addAction(receiverAction(context, R.drawable.ic_stat_timer, R.string.action_pause, AlarmReceiver.ACTION_TIMER_PAUSE, AlarmScheduler.REQ_TIMER_PAUSE))
-                    .addAction(receiverAction(context, R.drawable.ic_stat_timer, R.string.action_add_minute, AlarmReceiver.ACTION_TIMER_ADD_MINUTE, AlarmScheduler.REQ_TIMER_ADD))
-                    .addAction(receiverAction(context, R.drawable.ic_stat_timer, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET))
+                    .addAction(timerAction(context, R.string.action_pause, AlarmReceiver.ACTION_TIMER_PAUSE, AlarmScheduler.REQ_TIMER_PAUSE_BASE, s.id))
+                    .addAction(timerAction(context, R.string.action_add_minute, AlarmReceiver.ACTION_TIMER_ADD_MINUTE, AlarmScheduler.REQ_TIMER_ADD_BASE, s.id))
+                    .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
                     .build()
-                notify(context, null, ID_TIMER, n)
+                notify(context, TAG_TIMER, s.id, n)
             }
             TimerSnapshot.State.PAUSED -> {
-                val n = timerBuilder(context, s)
+                val n = timerBuilder(context, s, title)
                     .setShowWhen(false)
                     .setContentText(context.getString(R.string.timer_paused, TimeText.duration(s.remainingMs)))
-                    .addAction(receiverAction(context, R.drawable.ic_stat_timer, R.string.action_resume, AlarmReceiver.ACTION_TIMER_RESUME, AlarmScheduler.REQ_TIMER_RESUME))
-                    .addAction(receiverAction(context, R.drawable.ic_stat_timer, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET))
+                    .addAction(timerAction(context, R.string.action_resume, AlarmReceiver.ACTION_TIMER_RESUME, AlarmScheduler.REQ_TIMER_RESUME_BASE, s.id))
+                    .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
                     .build()
-                notify(context, null, ID_TIMER, n)
+                notify(context, TAG_TIMER, s.id, n)
             }
-            TimerSnapshot.State.IDLE, TimerSnapshot.State.RINGING -> cancel(context, null, ID_TIMER)
+            TimerSnapshot.State.IDLE, TimerSnapshot.State.RINGING -> cancel(context, TAG_TIMER, s.id)
         }
     }
 
-    private fun timerBuilder(context: Context, s: TimerSnapshot): Notification.Builder =
+    internal fun cancelTimer(context: Context, timerId: Int) = cancel(context, TAG_TIMER, timerId)
+
+    /** The group header that bundles the per-timer notifications; only while two or more are shown. */
+    internal fun updateTimerSummary(context: Context, timers: List<TimerSnapshot>) {
+        val shown = timers.filter { it.state == TimerSnapshot.State.RUNNING || it.state == TimerSnapshot.State.PAUSED }
+        if (shown.size < 2) {
+            cancel(context, TAG_TIMER_SUMMARY, 0)
+            return
+        }
+        val n = Notification.Builder(context, CHANNEL_TIMER)
+            .setSmallIcon(R.drawable.ic_stat_timer)
+            .setContentTitle(context.getString(R.string.timer_group_summary, shown.size))
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setOngoing(shown.any { it.state == TimerSnapshot.State.RUNNING })
+            .setOnlyAlertOnce(true)
+            .setLocalOnly(true)
+            .setShowWhen(false)
+            .setGroup(GROUP_TIMERS)
+            .setGroupSummary(true)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            .setSortKey("1-timer")
+            .setContentIntent(AlarmScheduler.showIntent(context, Mode.TIMER))
+            .build()
+        notify(context, TAG_TIMER_SUMMARY, 0, n)
+    }
+
+    /** The single-timer build posted one untagged notification: retire it. */
+    internal fun cancelLegacyTimer(context: Context) = cancel(context, null, ID_TIMER_LEGACY)
+
+    private fun timerBuilder(context: Context, s: TimerSnapshot, title: String): Notification.Builder =
         Notification.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_timer)
-            .setContentTitle(context.getString(R.string.timer_title))
+            .setContentTitle(title)
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setLocalOnly(true)
-            .setSortKey("1-timer")
+            .setGroup(GROUP_TIMERS)
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+            .setSortKey("1-timer-%03d".format(s.id))
             .setContentIntent(AlarmScheduler.showIntent(context, Mode.TIMER))
 
-    internal fun postMissedTimer(context: Context, durationMs: Long) {
+    internal fun postMissedTimer(context: Context, t: TimerSnapshot) {
         val n = Notification.Builder(context, CHANNEL_MISSED)
             .setSmallIcon(R.drawable.ic_stat_timer)
             .setContentTitle(context.getString(R.string.missed_timer_title))
-            .setContentText(context.getString(R.string.timer_running, TimeText.duration(durationMs)))
+            .setContentText(timerName(context, t))
             .setCategory(Notification.CATEGORY_REMINDER)
             .setAutoCancel(true)
             .setShowWhen(true)
             .setContentIntent(AlarmScheduler.showIntent(context, Mode.TIMER))
             .build()
-        notify(context, TAG_MISSED_TIMER, 0, n)
+        notify(context, TAG_MISSED_TIMER, t.id, n)
     }
 
     // ---- stopwatch ----

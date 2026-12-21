@@ -35,6 +35,13 @@ float toTarget(float v) {
 
 void main() {
     vec2 fc = gl_FragCoord.xy;
+    // Soft window for rolling digits: fade (in the SDF value) over ~25% of the digit height inside a clip edge,
+    // instead of a hard cut. Quad height from the derivative of the quad-local coordinate.
+    float quadH = 1.0 / max(abs(dFdy(vC.w)), 1e-6);
+    float feather = max(0.16 * min(vClip.w - vClip.y, quadH), 0.75);
+    float edgeFade = 1.0;
+    if (vClip.y > -1e5) edgeFade *= smoothstep(vClip.y, vClip.y + feather, fc.y);
+    if (vClip.w < 1e5) edgeFade *= smoothstep(vClip.w, vClip.w - feather, fc.y);
     if (fc.x < vClip.x || fc.y < vClip.y || fc.x > vClip.z || fc.y > vClip.w) discard;
 
     int kind = int(vB.x + 0.5);
@@ -54,11 +61,19 @@ void main() {
         v = min(sum / 7.0 * 1.1, 1.0);
     } else {
         if (kind == 1) {
-            // MORPH: blend the two distance fields through a soft, swollen midpoint.
-            float m = clamp(t, 0.0, 1.0);
+            // MORPH: the old glyph melts (erodes) as the new one condenses, always a union of two real glyph
+            // shapes plus a soft union halo below the fill threshold. (A linear distance blend is never used: it
+            // crosses 0.5 in L1 "diamonds" where strokes cross.)
+            // Erosion ramps overlap around the middle (s 0.4..0.6) so even hairline strokes (r ~ 0.6) never leave
+            // a frame with nothing filled; 0.5 erosion hides any stroke completely at the ends.
+            float s = clamp(t, 0.0, 1.0);
             float a = toTarget(texture(uAtlas, vUv.xy).r);
             float b = toTarget(texture(uAtlas, vUv.zw).r);
-            v = mix(a, b, m) + 0.05 * sin(3.14159265 * m) * smoothstep(0.0, 0.3, max(a, b));
+            float eo = 0.5 * smoothstep(0.45, 0.95, s);
+            float en = 0.5 * (1.0 - smoothstep(0.05, 0.55, s));
+            float melt = max((a - eo) * (1.0 - smoothstep(0.85, 1.0, s)), (b - en) * smoothstep(0.0, 0.15, s));
+            float glow = min(max(a, b), 0.44) * sin(3.14159265 * s);
+            v = max(max(melt, 0.0), glow);
         } else if (kind == 3) {
             // GLITCH: horizontal slices jump sideways; each slice flips from old to new at its own moment.
             float k = 1.0 - clamp(t, 0.0, 1.0);
@@ -85,6 +100,7 @@ void main() {
     // Fade by erosion: strokes thin out, then the halo vanishes.
     float a = clamp(vB.z, 0.0, 1.0);
     v = max((v - (1.0 - a) * 0.2) * smoothstep(0.0, 0.5, a), 0.0);
+    v *= edgeFade;
 
     float on = step(0.02, v);
     if (vA.y < 0.5) {

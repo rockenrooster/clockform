@@ -1,6 +1,7 @@
 package dev.clockform.clock.ui
 
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -40,6 +41,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -112,6 +114,9 @@ private val PRESET_LABELS = listOf("1 m", "3 m", "5 m", "10 m", "30 m")
 fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> Unit) {
     val ui = LocalUi.current
     val timer by TimerController.state.collectAsState()
+    val timers by TimerController.timers.collectAsState()
+    val focusedId by TimerController.focusedId.collectAsState()
+    var optionsFor by remember { mutableStateOf<Int?>(null) }
     val idle = timer.state == TimerSnapshot.State.IDLE
     var dialling by remember { mutableStateOf(false) }
     val dialStep = remember { mutableIntStateOf(stepFor(stage.timerPendingMs)) }
@@ -130,6 +135,18 @@ fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> U
     val ignite = remember { Animatable(1f) }
     val drawIn = remember { Animatable(0f) }
     val present = LocalPresence.current.value
+    // Switching the focused timer spins the dial away and back in, and the world answers at the hero.
+    val swap = remember { Animatable(0f) }
+    val firstFocus = remember { booleanArrayOf(true) }
+    LaunchedEffect(focusedId) {
+        val f = timers.firstOrNull { it.id == focusedId }
+        if (f != null && f.state == TimerSnapshot.State.IDLE && f.durationMs > 0L) stage.timerPendingMs = f.durationMs
+        if (firstFocus[0]) { firstFocus[0] = false; return@LaunchedEffect }
+        if (m >= 0.05f) {
+            swap.snapTo(1f)
+            swap.animateTo(0f, spring(dampingRatio = 0.55f, stiffness = 170f))
+        }
+    }
     LaunchedEffect(present, m) {
         if (present) drawIn.animateTo(1f, tween(if (m < 0.05f) 150 else (1100 * m).toInt().coerceAtLeast(200)))
         else drawIn.animateTo(0f, tween(200))
@@ -193,8 +210,8 @@ fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> U
     Box(
         Modifier
             .fillMaxSize()
-            .pointerInput(idle, dial) {
-                if (!idle) return@pointerInput
+            .pointerInput(idle && optionsFor == null, dial) {
+                if (!idle || optionsFor != null) return@pointerInput
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val c = center.value
@@ -249,6 +266,17 @@ fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> U
         Canvas(
             Modifier
                 .fillMaxSize()
+                .graphicsLayer {
+                    val sw = swap.value
+                    if (sw != 0f) {
+                        val c = center.value
+                        transformOrigin = TransformOrigin(c.x / size.width, c.y / size.height)
+                        rotationZ = -150f * sw * m
+                        val sc = 1f - 0.18f * sw * m
+                        scaleX = sc; scaleY = sc
+                        alpha = (1f - 0.6f * sw).coerceIn(0f, 1f)
+                    }
+                }
                 .semantics { contentDescription = "Timer dial, ${Format.duration(stage.timerPendingMs)}" },
         ) {
             val c = center.value
@@ -333,6 +361,30 @@ fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> U
                 )
                 drawCircle(ui.ink, (5f + 2f * grip) * this.density, hp)
             }
+        }
+
+        // The timer fleet: a row above the dial (portrait) or a column atop the right-hand panel (landscape).
+        if (frame.landscape) {
+            ControlArea(frame) {
+                TimerCapsules(
+                    timers, focusedId, vertical = true, pendingMs = stage.timerPendingMs,
+                    onOptions = { optionsFor = it.id },
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .padding(top = frame.top + 8.dp, start = 8.dp, end = frame.end + 8.dp)
+                        .fillMaxWidth()
+                        .height((frame.height - frame.top - frame.chrome - TIMER_CONTROLS - 24.dp).coerceAtLeast(CAPSULE_ROW)),
+                )
+            }
+        } else {
+            TimerCapsules(
+                timers, focusedId, vertical = false, pendingMs = stage.timerPendingMs,
+                onOptions = { optionsFor = it.id },
+                modifier = Modifier
+                    .padding(top = frame.top + 2.dp, start = frame.start, end = frame.end)
+                    .fillMaxWidth()
+                    .height(CAPSULE_ROW),
+            )
         }
 
         // A hint under the ring while idle; the engine draws the end time and every duration itself.
@@ -447,5 +499,7 @@ fun TimerOverlay(frame: Frame, dial: Dial, stage: StageState, onStarted: () -> U
                 }
             }
         }
+
+        TimerOptions(timers.firstOrNull { it.id == optionsFor }, onDismiss = { optionsFor = null })
     }
 }

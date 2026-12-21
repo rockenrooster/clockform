@@ -109,7 +109,7 @@ fun FullScreenPrompt(visible: Boolean, frame: Frame, onDismiss: () -> Unit) {
         Modifier
             .fillMaxSize()
             .graphicsLayer { alpha = progress.coerceIn(0f, 1f) }
-            .drawBehind { drawRect(Color.Black.copy(alpha = 0.45f)) }
+            .drawBehind { drawRect(ui.scrim.copy(alpha = 0.45f)) }
             .pointerInput(Unit) { detectTapGestures { } }
             .padding(start = frame.start + 24.dp, end = frame.end + 24.dp, top = frame.top, bottom = frame.bottom),
         contentAlignment = Alignment.Center,

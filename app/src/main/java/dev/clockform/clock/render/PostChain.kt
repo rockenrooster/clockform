@@ -131,9 +131,17 @@ internal class PostChain {
     private var glintR = 0f
     private var glintG = 0f
     private var glintB = 0f
+    private var glintMul = 0f
+    private var expA = 1f
+    private var expB = 1f
+    private var expP = 1f
 
     private fun setScene(loc: IntArray, fade: Float, fadeCx: Float, fadeCy: Float, aspect: Float, glowR: Float, glowG: Float, glowB: Float) {
         GLES30.glUniform3f(loc[S_GLINT_COLOR], glintR, glintG, glintB)
+        GLES30.glUniform1f(loc[S_GLINT_MUL], glintMul)
+        GLES30.glUniform1f(loc[S_EXP_A], expA)
+        GLES30.glUniform1f(loc[S_EXP_B], expB)
+        GLES30.glUniform1f(loc[S_EXP_P], expP)
         GLES30.glUniform1f(loc[S_FADE], fade)
         GLES30.glUniform2f(loc[S_FADE_CENTER], fadeCx, fadeCy)
         GLES30.glUniform1f(loc[S_ASPECT], aspect)
@@ -155,7 +163,8 @@ internal class PostChain {
      * [fadeCx]/[fadeCy] are uv. [veil] is the smoothed uVeil. [glint] is the front theme's glint target (R8).
      */
     fun render(
-        sceneA: Int, sceneB: Int, particles: Int, noise: Int, glint: Int, glintColor: FloatArray,
+        sceneA: Int, sceneB: Int, particles: Int, noise: Int, glint: Int, glintColor: FloatArray, glintMultiply: Float,
+        exposureA: Float, exposureB: Float,
         fade: Float, fadeCx: Float, fadeCy: Float, glowR: Float, glowG: Float, glowB: Float,
         p: PostParams, veil: Float, ldr: Boolean, frame: Int, outW: Int, outH: Int,
     ) {
@@ -169,6 +178,12 @@ internal class PostChain {
         glintR = glintColor[0]
         glintG = glintColor[1]
         glintB = glintColor[2]
+        glintMul = glintMultiply
+        // Each theme's exposure is applied to its own scene before the cross-fade mix (a light-to-dark wipe never
+        // over- or under-exposes the half still showing the other world); particles and glint use the blend.
+        expA = exposureA
+        expB = exposureB
+        expP = p.exposure
 
         // Bloom radius: weight of each smaller mip in the accumulated chain.
         val w = Ease.lerp(0.45f, 0.95f, p.bloomRadius.coerceIn(0f, 1f))
@@ -181,7 +196,8 @@ internal class PostChain {
         if (bloomOk) {
             // The veil lowers the threshold toward 0, so the chain becomes a full-scene blur for the defocus.
             val v1 = 1f - veil
-            val threshold = max(0f, p.bloomThreshold) * (if (ldr) 0.8f else 1f) * v1 * v1
+            // Scenes arrive already exposed, so the threshold is scaled to keep each theme's tuning.
+            val threshold = max(0f, p.bloomThreshold) * p.exposure * (if (ldr) 0.8f else 1f) * v1 * v1
             mips[0].bind(discard = true)
             GLES30.glUseProgram(pPre)
             setScene(preLoc, fade, fadeCx, fadeCy, aspect, glowR, glowG, glowB)
@@ -227,7 +243,7 @@ internal class PostChain {
         val n = SCENE_UNIFORMS.size
         GLES30.glUniform1f(compLoc[n + C_BLOOM_NORM], if (bloomOk) 1f / wsum else 0f)
         GLES30.glUniform1f(compLoc[n + C_BLOOM_STRENGTH], if (bloomOk) p.bloomStrength else 0f)
-        GLES30.glUniform1f(compLoc[n + C_EXPOSURE], p.exposure)
+        GLES30.glUniform1f(compLoc[n + C_EXPOSURE], 1f)
         GLES30.glUniform1f(compLoc[n + C_CA], p.chromaticAberration.coerceIn(0f, 1f))
         GLES30.glUniform1f(compLoc[n + C_VIGNETTE], p.vignette)
         GLES30.glUniform1f(compLoc[n + C_GRAIN], p.grain)
@@ -246,7 +262,7 @@ internal class PostChain {
         const val MAX_MIPS = 7
         private const val UNIT_BLOOM = 4
 
-        private val SCENE_UNIFORMS = arrayOf("uSceneA", "uSceneB", "uParticles", "uNoise", "uFade", "uFadeCenter", "uAspect", "uFadeGlow", "uGlint", "uGlintColor")
+        private val SCENE_UNIFORMS = arrayOf("uSceneA", "uSceneB", "uParticles", "uNoise", "uFade", "uFadeCenter", "uAspect", "uFadeGlow", "uGlint", "uGlintColor", "uGlintMul", "uExpA", "uExpB", "uExpP")
         private const val S_SCENE_A = 0
         private const val S_SCENE_B = 1
         private const val S_PARTICLES = 2
@@ -257,6 +273,10 @@ internal class PostChain {
         private const val S_FADE_GLOW = 7
         private const val S_GLINT = 8
         private const val S_GLINT_COLOR = 9
+        private const val S_GLINT_MUL = 10
+        private const val S_EXP_A = 11
+        private const val S_EXP_B = 12
+        private const val S_EXP_P = 13
         private const val UNIT_GLINT = 5
 
         private val COMP_UNIFORMS = arrayOf(
