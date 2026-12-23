@@ -45,6 +45,36 @@ class AudioTest {
 
     private fun db(x: Double) = if (x <= 0) -120.0 else 20 * log10(x)
 
+    /**
+     * Loudness as it is heard from a phone (LUFS: the ear's weighting of ITU-R BS.1770, at 48 kHz), behind a small speaker
+     * that plays little below 500 Hz. Hiss and glass are much louder than their RMS says, a low rumble hardly there.
+     */
+    private class Heard {
+        private class Biquad(val b0: Double, val b1: Double, val b2: Double, val a1: Double, val a2: Double) {
+            var x1 = 0.0; var x2 = 0.0; var y1 = 0.0; var y2 = 0.0
+            fun run(x: Double): Double { val y = b0 * x + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2; x2 = x1; x1 = x; y2 = y1; y1 = y; return y }
+        }
+        private val chain = Array(2) {
+            arrayOf(
+                Biquad(0.954774, -1.909548, 0.954774, -1.907500, 0.911595), // the speaker: Butterworth, 500 Hz
+                Biquad(1.53512485958697, -2.69169618940638, 1.19839281085285, -1.69065929318241, 0.73248077421585),
+                Biquad(1.0, -2.0, 1.0, -1.99004745483398, 0.99007225036621),
+            )
+        }
+        private var sum = 0.0; private var n = 0; private var part = 0.0; private var k = 0
+        private var loudest = 0.0
+        private fun weigh(c: Array<Biquad>, v: Float): Double { var x = v.toDouble(); for (f in c) x = f.run(x); return x * x }
+        fun add(l: Float, r: Float) {
+            val e = weigh(chain[0], l) + weigh(chain[1], r)
+            sum += e; n++; part += e
+            if (++k == 19200) { loudest = max(loudest, part / k); part = 0.0; k = 0 }
+        }
+        private fun lufs(e: Double) = if (e <= 0) -120.0 else -0.691 + 10 * log10(e)
+        val all get() = lufs(sum / n)
+        /** The loudest 0.4 s. */
+        val top get() = lufs(loudest)
+    }
+
     @Test fun everyCueOfEveryWorldSounds() = each(StyleId.entries.size) { i ->
         val style = StyleId.entries[i]
         val voice = StyleVoice.of(style, sr)
@@ -74,23 +104,25 @@ class AudioTest {
         val blocks = (seconds * sr / n).toInt()
         val out = if (dir != null) ShortArray(blocks * n * 2) else null
         var peak = 0f; var sum = 0.0; var count = 0
+        val heard = Heard()
         val t0 = System.nanoTime()
         for (b in 0 until blocks) {
             l.fill(0f); r.fill(0f)
             e.render(l, r, n, (b * n * 1000L / sr).toLong())
             for (k in 0 until n) {
                 assertTrue("$style produced a broken number", l[k].isFinite() && r[k].isFinite())
-                if (b * n > sr * 4) { peak = max(peak, max(abs(l[k]), abs(r[k]))); sum += l[k].toDouble() * l[k] + r[k].toDouble() * r[k]; count += 2 }
+                if (b * n > sr * 4) { peak = max(peak, max(abs(l[k]), abs(r[k]))); sum += l[k].toDouble() * l[k] + r[k].toDouble() * r[k]; count += 2; heard.add(l[k], r[k]) }
                 out?.let { it[(b * n + k) * 2] = (l[k] * 32767 * 2).toInt().coerceIn(-32767, 32767).toShort(); it[(b * n + k) * 2 + 1] = (r[k] * 32767 * 2).toInt().coerceIn(-32767, 32767).toShort() }
             }
         }
         val load = (System.nanoTime() - t0) / 1e9 / seconds * 100
         val rms = db(sqrt(sum / count))
-        table.append("%-12s soundscape  rms %6.1f dB  peak %5.2f  %4.1f %% of a core%n".format(style, rms, peak, load))
+        table.append("%-12s soundscape  heard %6.1f  loudest %6.1f  rms %6.1f dB  peak %5.2f  %4.1f %% of a core%n".format(style, heard.all, heard.top, rms, peak, load))
         if (out != null) wav("ambient-${style.name.lowercase()}", out)
         else if (seeds == 1) {
             assertTrue("$style is too quiet: $rms dB", rms > -52)
             assertTrue("$style is too loud: $rms dB, peak $peak", rms < -18 && peak < 0.95f)
+            assertTrue("$style is too loud on a phone: ${heard.all} LUFS", heard.all < -22)
         }
     }
 

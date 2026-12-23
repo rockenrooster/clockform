@@ -39,8 +39,9 @@ internal class AmbientEngine(private val sr: Float) {
         requested = s
     }
 
-    /** So that no world is much louder than the next (measured over many runs: AudioTest with CF_SEEDS). */
+    /** So that no world is much louder than the next, as heard from a phone's speaker (measured over many runs: AudioTest with CF_SEEDS). */
     private fun level(style: StyleId): Float = when (style) {
+        StyleId.BOREALIS -> 0.65f
         StyleId.FORGE -> 0.72f
         StyleId.ORRERY, StyleId.ROSACE -> 0.85f
         StyleId.NEON_RAIN -> 0.80f

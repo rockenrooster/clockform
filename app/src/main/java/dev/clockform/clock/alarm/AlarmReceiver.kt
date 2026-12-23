@@ -20,13 +20,10 @@ class AlarmReceiver : BroadcastReceiver() {
         const val ACTION_RING_SNOOZE = "dev.clockform.clock.alarm.action.RING_SNOOZE"
         const val ACTION_CANCEL_SNOOZE = "dev.clockform.clock.alarm.action.CANCEL_SNOOZE"
         const val ACTION_TIMER_PAUSE = "dev.clockform.clock.alarm.action.TIMER_PAUSE"
-        const val ACTION_TIMER_RESUME = "dev.clockform.clock.alarm.action.TIMER_RESUME"
         const val ACTION_TIMER_RESET = "dev.clockform.clock.alarm.action.TIMER_RESET"
         const val ACTION_TIMER_ADD_MINUTE = "dev.clockform.clock.alarm.action.TIMER_ADD_MINUTE"
-        const val ACTION_STOPWATCH_START = "dev.clockform.clock.alarm.action.STOPWATCH_START"
         const val ACTION_STOPWATCH_PAUSE = "dev.clockform.clock.alarm.action.STOPWATCH_PAUSE"
         const val ACTION_STOPWATCH_LAP = "dev.clockform.clock.alarm.action.STOPWATCH_LAP"
-        const val ACTION_STOPWATCH_RESET = "dev.clockform.clock.alarm.action.STOPWATCH_RESET"
         const val EXTRA_ALARM_ID = "dev.clockform.clock.alarm.extra.ALARM_ID"
         /** Which timer a timer action acts on; absent = the focused timer. */
         const val EXTRA_TIMER_ID = "dev.clockform.clock.alarm.extra.TIMER_ID"
@@ -73,14 +70,11 @@ class AlarmReceiver : BroadcastReceiver() {
             }
 
             ACTION_TIMER_PAUSE -> TimerController.pause(timerIdOf(intent))
-            ACTION_TIMER_RESUME -> TimerController.resume(timerIdOf(intent))
             ACTION_TIMER_RESET -> TimerController.reset(timerIdOf(intent))
             ACTION_TIMER_ADD_MINUTE -> TimerController.addMs(60_000L, timerIdOf(intent))
 
-            ACTION_STOPWATCH_START -> StopwatchController.start()
             ACTION_STOPWATCH_PAUSE -> StopwatchController.pause()
             ACTION_STOPWATCH_LAP -> StopwatchController.lap()
-            ACTION_STOPWATCH_RESET -> StopwatchController.reset()
 
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }

@@ -33,7 +33,6 @@ object AlarmScheduler {
     // Per-timer request codes: base + timer id (ids stay below TimerBook.MAX_ID = 999).
     internal const val REQ_TIMER_FIRE_BASE = 20_000
     internal const val REQ_TIMER_PAUSE_BASE = 21_000
-    internal const val REQ_TIMER_RESUME_BASE = 22_000
     internal const val REQ_TIMER_RESET_BASE = 23_000
     internal const val REQ_TIMER_ADD_BASE = 24_000
     internal const val REQ_RING_FULLSCREEN = 300
@@ -41,10 +40,8 @@ object AlarmScheduler {
     internal const val REQ_RING_SNOOZE = 302
     internal const val REQ_RING_FALLBACK = 303
     internal const val REQ_STOPWATCH_SHOW = 400
-    internal const val REQ_STOPWATCH_START = 401
     internal const val REQ_STOPWATCH_PAUSE = 402
     internal const val REQ_STOPWATCH_LAP = 403
-    internal const val REQ_STOPWATCH_RESET = 404
     internal const val REQ_MISSED_SHOW = 500
     /** + alarm id: "dismiss the pending snooze" on the snoozed notification. */
     internal const val REQ_SNOOZE_CANCEL_BASE = 10_000

@@ -13,7 +13,7 @@ import org.json.JSONObject
 /**
  * The stopwatch: elapsedRealtime-based, so process death is harmless; persisted (device-protected, atomic) with
  * the wall-clock start too, so a reboot while running carries on from the wall clock. A low-importance ongoing
- * notification shows it while it holds time. Main thread only.
+ * notification shows it while it runs. Main thread only.
  */
 object StopwatchController {
     private const val FILE = "stopwatch.json"

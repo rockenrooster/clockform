@@ -22,9 +22,10 @@
 
     <!-- Status lines -->
     <string name="timer_running">%1$s timer</string>
-    <string name="timer_paused">Paused · %1$s left</string>
-    <string name="stopwatch_paused">Paused at %1$s</string>
-    <string name="stopwatch_laps">%1$d laps</string>
+    <plurals name="stopwatch_laps">
+        <item quantity="one">%1$d lap</item>
+        <item quantity="other">%1$d laps</item>
+    </plurals>
     <string name="timer_group_summary">%1$d timers</string>
 
     <!-- Actions -->

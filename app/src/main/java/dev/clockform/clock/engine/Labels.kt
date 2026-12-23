@@ -145,6 +145,8 @@ internal class Labels(private val context: Context) {
                 st.caption?.let { "$it  ·  $date" } ?: date
             }
             st.mode == Mode.ALARM -> if (f.nextAlarmAt <= 0L) context.getString(R.string.hero_no_alarm) else context.getString(R.string.hero_alarm_in, span(minutesLeft(f), l))
+            // Dialling a further timer: the name and round of the one that runs do not belong above its time.
+            st.mode == Mode.TIMER && f.dialMs >= 0L && f.timer.state != TimerSnapshot.State.IDLE -> ""
             st.mode == Mode.TIMER -> {
                 val t = f.timer
                 val what = when {

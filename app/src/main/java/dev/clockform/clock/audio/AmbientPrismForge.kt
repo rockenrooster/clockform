@@ -4,11 +4,11 @@ import kotlin.math.min
 
 // ---------------------------------------------------------------- PRISM
 
-/** Airy sunlit room: soft air and breeze swishes, faint crystal tinkles (singles and little clusters), a warm glow. */
+/** Airy sunlit room: faint crystal tinkles (singles and little clusters), and far below them soft air, breeze swishes and a warm glow. */
 internal class PrismAmbient(sr: Float) : AmbientScene(sr) {
     private val noise = Noise(rng.nextLong())
     private val airHp = OnePole().apply { set(1500f, sr) }
-    private val airLp = OnePole().apply { set(9000f, sr) }
+    private val airLp = OnePole().apply { set(5000f, sr) }
     private val swish = Svf()
     private val breeze = Drift(rng, 0.25f, 1f, 3f, 9f)
     private val swishF = Drift(rng, 1800f, 5200f, 4f, 11f)
@@ -50,13 +50,14 @@ internal class PrismAmbient(sr: Float) : AmbientScene(sr) {
 
         for (i in 0 until n) {
             val pn = noise.pink()
-            val air = airLp.lp(airHp.hp(pn)) * 0.45f * b
+            // Hiss is where a phone and the ear are loudest: a little is plenty, more of it buries the crystal.
+            val air = airLp.lp(airHp.hp(pn)) * 0.06f * b
             swish.process(pn)
-            val sw = swish.bp * 0.4f * b * b
+            val sw = swish.bp * 0.05f * b * b
             g1 += i1; if (g1 >= 1f) g1 -= 1f
             g2 += i2; if (g2 >= 1f) g2 -= 1f
             g3 += i3; if (g3 >= 1f) g3 -= 1f
-            val glowY = (Sine.at01(g1) * 0.6f + Sine.at01(g2) * 0.4f + Sine.at01(g3) * 0.5f) * 0.05f * gl
+            val glowY = (Sine.at01(g1) * 0.6f + Sine.at01(g2) * 0.4f + Sine.at01(g3) * 0.5f) * 0.03f * gl
             var tl = 0f; var tr = 0f
             for (v in tinkle) if (v.active) { val y = v.next(); tl += y * v.gl; tr += y * v.gr }
             l[i] = air + sw * 0.7f + glowY + tl * 0.5f

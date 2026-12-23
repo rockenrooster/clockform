@@ -186,51 +186,46 @@ object Notifications {
     internal fun timerName(context: Context, t: TimerSnapshot): String =
         t.label.ifBlank { context.getString(R.string.timer_running, TimeText.duration(t.durationMs)) }
 
-    /** Keeps timer [s]'s ongoing notification in step with it (RUNNING: live countdown chronometer). */
+    /** Keeps timer [s]'s notification in step with it: a live countdown while it runs; paused or done, it leaves the shade. */
     internal fun updateTimer(context: Context, s: TimerSnapshot, endWall: Long) {
-        val title = s.label.ifBlank { context.getString(R.string.timer_title) }
-        when (s.state) {
-            TimerSnapshot.State.RUNNING -> {
-                val n = timerBuilder(context, s, title)
-                    .setWhen(endWall)
-                    .setShowWhen(true)
-                    .setUsesChronometer(true)
-                    .setChronometerCountDown(true)
-                    .setContentText(context.getString(R.string.timer_running, TimeText.duration(s.durationMs)))
-                    .addAction(timerAction(context, R.string.action_pause, AlarmReceiver.ACTION_TIMER_PAUSE, AlarmScheduler.REQ_TIMER_PAUSE_BASE, s.id))
-                    .addAction(timerAction(context, R.string.action_add_minute, AlarmReceiver.ACTION_TIMER_ADD_MINUTE, AlarmScheduler.REQ_TIMER_ADD_BASE, s.id))
-                    .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
-                    .build()
-                notify(context, TAG_TIMER, s.id, n)
-            }
-            TimerSnapshot.State.PAUSED -> {
-                val n = timerBuilder(context, s, title)
-                    .setShowWhen(false)
-                    .setContentText(context.getString(R.string.timer_paused, TimeText.duration(s.remainingMs)))
-                    .addAction(timerAction(context, R.string.action_resume, AlarmReceiver.ACTION_TIMER_RESUME, AlarmScheduler.REQ_TIMER_RESUME_BASE, s.id))
-                    .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
-                    .build()
-                notify(context, TAG_TIMER, s.id, n)
-            }
-            TimerSnapshot.State.IDLE, TimerSnapshot.State.RINGING -> cancel(context, TAG_TIMER, s.id)
+        if (s.state != TimerSnapshot.State.RUNNING) {
+            cancelTimer(context, s.id)
+            return
         }
+        val n = timerBuilder(context, s, s.label.ifBlank { context.getString(R.string.timer_title) })
+            .setWhen(endWall)
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(true)
+            .setContentText(context.getString(R.string.timer_running, TimeText.duration(s.durationMs)))
+            .addAction(timerAction(context, R.string.action_pause, AlarmReceiver.ACTION_TIMER_PAUSE, AlarmScheduler.REQ_TIMER_PAUSE_BASE, s.id))
+            .addAction(timerAction(context, R.string.action_add_minute, AlarmReceiver.ACTION_TIMER_ADD_MINUTE, AlarmScheduler.REQ_TIMER_ADD_BASE, s.id))
+            .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
+            .build()
+        notify(context, TAG_TIMER, s.id, n)
     }
 
-    internal fun cancelTimer(context: Context, timerId: Int) = cancel(context, TAG_TIMER, timerId)
+    internal fun cancelTimer(context: Context, timerId: Int) {
+        cancel(context, TAG_TIMER, timerId)
+        cancel(context, TAG_INTERVAL, timerId)
+    }
 
-    /** The group header that bundles the per-timer notifications; only while two or more are shown. */
+    /**
+     * The group header that bundles the running timers. It stays as long as one of them runs: Android takes the whole
+     * group out of the shade together with its header, and leaves the header out by itself when only one is left.
+     */
     internal fun updateTimerSummary(context: Context, timers: List<TimerSnapshot>) {
-        val shown = timers.filter { it.state == TimerSnapshot.State.RUNNING || it.state == TimerSnapshot.State.PAUSED }
-        if (shown.size < 2) {
+        val running = timers.filter { it.state == TimerSnapshot.State.RUNNING }
+        if (running.isEmpty()) {
             cancel(context, TAG_TIMER_SUMMARY, 0)
             return
         }
         val n = Notification.Builder(context, CHANNEL_TIMER)
             .setSmallIcon(R.drawable.ic_stat_timer)
-            .setContentTitle(context.getString(R.string.timer_group_summary, shown.size))
+            .setContentTitle(running.singleOrNull()?.let { timerName(context, it) } ?: context.getString(R.string.timer_group_summary, running.size))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(shown.any { it.state == TimerSnapshot.State.RUNNING })
+            .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setLocalOnly(true)
             .setShowWhen(false)
@@ -290,10 +285,9 @@ object Notifications {
 
     // ---- stopwatch ----
 
+    /** In the shade only while it runs: stopped, its time waits in the app. */
     internal fun updateStopwatch(context: Context, s: StopwatchSnapshot) {
-        val nowE = SystemClock.elapsedRealtime()
-        val elapsed = s.elapsedAt(nowE)
-        if (!s.running && elapsed <= 0L) {
+        if (!s.running) {
             cancel(context, null, ID_STOPWATCH)
             return
         }
@@ -302,25 +296,18 @@ object Notifications {
             .setContentTitle(context.getString(R.string.stopwatch_title))
             .setCategory(Notification.CATEGORY_STOPWATCH)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
-            .setOngoing(s.running)
+            .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setLocalOnly(true)
             .setSortKey("2-stopwatch")
             .setContentIntent(AlarmScheduler.showIntent(context, Mode.STOPWATCH))
-        if (s.running) {
-            b.setWhen(System.currentTimeMillis() - elapsed)
-                .setShowWhen(true)
-                .setUsesChronometer(true)
-                .setChronometerCountDown(false)
-            if (s.laps.isNotEmpty()) b.setContentText(context.getString(R.string.stopwatch_laps, s.laps.size))
-            b.addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_pause, AlarmReceiver.ACTION_STOPWATCH_PAUSE, AlarmScheduler.REQ_STOPWATCH_PAUSE))
-            b.addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_lap, AlarmReceiver.ACTION_STOPWATCH_LAP, AlarmScheduler.REQ_STOPWATCH_LAP))
-        } else {
-            b.setShowWhen(false)
-                .setContentText(context.getString(R.string.stopwatch_paused, AlarmMath.formatDuration(elapsed, roundUp = false)))
-            b.addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_resume, AlarmReceiver.ACTION_STOPWATCH_START, AlarmScheduler.REQ_STOPWATCH_START))
-            b.addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_reset, AlarmReceiver.ACTION_STOPWATCH_RESET, AlarmScheduler.REQ_STOPWATCH_RESET))
-        }
+            .setWhen(System.currentTimeMillis() - s.elapsedAt(SystemClock.elapsedRealtime()))
+            .setShowWhen(true)
+            .setUsesChronometer(true)
+            .setChronometerCountDown(false)
+            .addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_pause, AlarmReceiver.ACTION_STOPWATCH_PAUSE, AlarmScheduler.REQ_STOPWATCH_PAUSE))
+            .addAction(receiverAction(context, R.drawable.ic_stat_stopwatch, R.string.action_lap, AlarmReceiver.ACTION_STOPWATCH_LAP, AlarmScheduler.REQ_STOPWATCH_LAP))
+        if (s.laps.isNotEmpty()) b.setContentText(context.resources.getQuantityString(R.plurals.stopwatch_laps, s.laps.size, s.laps.size))
         notify(context, null, ID_STOPWATCH, b.build())
     }
 
