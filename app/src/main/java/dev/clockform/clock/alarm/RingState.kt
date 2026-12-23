@@ -2,12 +2,14 @@ package dev.clockform.clock.alarm
 
 import dev.clockform.clock.core.Alarm
 import dev.clockform.clock.core.AlarmTone
-import dev.clockform.clock.core.ThemeId
+import dev.clockform.clock.core.StyleId
+import dev.clockform.clock.core.WakeTask
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-enum class RingKind { ALARM, TIMER }
+/** DAWN: the silent light before an alarm. */
+enum class RingKind { ALARM, TIMER, DAWN }
 
 /** One thing ringing: one or more alarms that fired together, or the timer. */
 data class RingSession(
@@ -26,13 +28,18 @@ data class RingSession(
     val rampSeconds: Int,
     val vibrate: Boolean,
     /** The world to wake up in. */
-    val theme: ThemeId,
+    val style: StyleId,
     /** elapsedRealtime when it fired. */
     val firedElapsed: Long,
     /** How many times this alarm has been snoozed before this ring (0 = its first ring). */
     val snoozes: Int = 0,
     /** The timers ringing (empty for alarms); several when they ended together. */
     val timerIds: List<Int> = emptyList(),
+    val snoozeMinutes: Int = 9,
+    val task: WakeTask = WakeTask.NONE,
+    /** DAWN: when the light began and when the alarm itself is due, epoch millis. */
+    val fromWall: Long = 0L,
+    val untilWall: Long = 0L,
 )
 
 /**
@@ -48,11 +55,14 @@ object RingState {
     /** Current loudness ramp of the ringing voice, 0..1 (0 when nothing rings). Cheap; call every frame. */
     val level: Float get() = levelSource?.invoke()?.coerceIn(0f, 1f) ?: 0f
 
-    /** Stop the current ring (alarm: done; timer: reset). Main thread. */
+    /** Stop the current ring (alarm: done; timer: reset; dawn: already awake). The ring screen has seen to any task. Main thread. */
     fun dismiss() { RingService.instance?.dismiss() }
 
-    /** Alarm: snooze ([RingService.SNOOZE_MINUTES]). Timer: +1 minute. Main thread. */
+    /** Alarm: snooze (its own snooze length). Timer: +1 minute. Main thread. */
     fun snooze() { RingService.instance?.snoozeOrExtend() }
+
+    /** Quieter while the wake-up task is being worked at. */
+    fun hush(on: Boolean) { RingService.instance?.hush(on) }
 
     internal fun publish(s: RingSession?) { _session.value = s }
 

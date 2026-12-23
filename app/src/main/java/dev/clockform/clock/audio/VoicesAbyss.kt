@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * ABYSS — under the sea. Resonant bubbles, sonar pings, muffled bells, whale-like glides, water swishes; a dark
  * damped space and a lowpassed finish so everything sounds heard through water. Key: C# minor.
  */
-internal class AbyssVoice(sr: Float) : ThemeVoice(sr) {
+internal class AbyssVoice(sr: Float) : StyleVoice(sr) {
     private val cs4 = 61; private val e4 = 64; private val gs4 = 68; private val b4 = 71
     private val cs5 = 73; private val e5 = 76; private val gs5 = 80; private val b5 = 83; private val cs6 = 85
 

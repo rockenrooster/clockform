@@ -125,8 +125,8 @@ internal class AlarmSynth(private val sr: Float, tone: AlarmTone, rampSeconds: I
     private fun onStep() {
         step++
         val s = (step % score.steps).toInt()
-        val bar = s / 16
-        val pos = s % 16
+        val bar = s / score.barSteps
+        val pos = s % score.barSteps
         val cycle = step / score.steps
         val p = progress
         val chord = score.chords[bar]
@@ -150,7 +150,7 @@ internal class AlarmSynth(private val sr: Float, tone: AlarmTone, rampSeconds: I
         // Melody: before p 0.45 only structural notes (on beats 1 and 3), quieter; then all of it.
         val mn = score.melNote[s]
         if (mn >= 0 && gMel > 0.02f) {
-            val structural = pos % 8 == 0
+            val structural = pos % (score.barSteps / 2) == 0
             val full = p >= 0.45f
             if (full || (structural && (p >= 0.25f || bar % 4 == 0))) {
                 val octave = if (p >= 1f && cycle % 4L == 2L) 12 else 0
@@ -289,10 +289,14 @@ private class PadSynth(private val sr: Float, private val kind: PadKind) {
     private var serial = 0L
     private val fl = Svf(); private val fr = Svf()
     private var cutoff = 400f
+    private val ml = Array(3) { Svf() }; private val mr = Array(3) { Svf() }
+    private val rank = floatArrayOf(1f, 0.6f, 0.3f, 0.26f, 0.08f)
 
     fun setBrightness(b: Float, scale: Float) {
         cutoff = (300f + 3200f * b * b) * scale
         fl.set(cutoff, 0.7f, sr); fr.set(cutoff * 1.05f, 0.7f, sr)
+        // The mouths open as the light grows.
+        if (kind == PadKind.CHOIR) for (k in 0..2) { val f = when (k) { 0 -> 420f + 340f * b; 1 -> 820f + 340f * b; else -> 2700f }; ml[k].set(f, 4.5f + k, sr); mr[k].set(f * 1.03f, 4.5f + k, sr) }
     }
 
     fun chord(notes: IntArray, v: Float) {
@@ -305,7 +309,7 @@ private class PadSynth(private val sr: Float, private val kind: PadKind) {
             o1[k].setHz(f * 1.0035f, sr); o2[k].setHz(f * 0.9965f, sr)
             val pan = if (notes.size > 1) -0.6f + 1.2f * i / (notes.size - 1) else 0f
             gl[k] = panL(pan); gr[k] = panR(pan)
-            vel[k] = v * (if (kind == PadKind.SAW) 0.05f else 0.11f)
+            vel[k] = v * when (kind) { PadKind.SAW -> 0.05f; PadKind.CHOIR -> 0.11f; PadKind.ORGAN -> 0.06f; PadKind.SOFT -> 0.11f }
             age[k] = ++serial
             env[k].gateOn()
         }
@@ -318,10 +322,18 @@ private class PadSynth(private val sr: Float, private val kind: PadKind) {
                 val e = env[k]
                 if (!e.active) continue
                 val g = e.next() * vel[k]
-                val y = if (kind == PadKind.SAW) (o1[k].saw() + o2[k].saw()) * g else (o1[k].triangle() + o2[k].triangle()) * g
+                val y = when (kind) {
+                    PadKind.SAW, PadKind.CHOIR -> (o1[k].saw() + o2[k].saw()) * g
+                    PadKind.SOFT -> (o1[k].triangle() + o2[k].triangle()) * g
+                    PadKind.ORGAN -> { val p = o1[k].phase; o1[k].sine(); var x = 0f; for (h in rank.indices) { val q = p * (h + 1); x += Sine.at01(q - q.toInt()) * rank[h] }; x * g }
+                }
                 a += y * gl[k]; b += y * gr[k]
             }
-            val yl = fl.process(a); val yr = fr.process(b)
+            var yl: Float; var yr: Float
+            if (kind == PadKind.CHOIR) {
+                yl = 0f; yr = 0f
+                for (k in 0..2) { ml[k].process(a); mr[k].process(b); val w = if (k == 0) 1.1f else if (k == 1) 0.6f else 0.12f; yl += ml[k].bp * w; yr += mr[k].bp * w }
+            } else { yl = fl.process(a); yr = fr.process(b) }
             dl[i] += yl; dr[i] += yr
             sl[i] += yl * 0.7f; srr[i] += yr * 0.7f
         }
@@ -453,7 +465,7 @@ private class DrumKit(private val sr: Float, private val rng: Rng) {
     }
 }
 
-/** Per-tone atmosphere bed: air + dawn birds, shimmer, ocean swells, rain, or room tone. */
+/** The place a tone is played in: birds at dawn, the sea, rain, a garden, a warm amplifier, a night of insects ... */
 private class AtmosGen(private val sr: Float, private val kind: Atmos, private val rng: Rng) {
     var level = 0.3f
     var progress = 0f
@@ -489,11 +501,11 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
     private var popNext = 0
 
     private fun spawnPops(n: Int) {
-        var expected = (2f + 14f * clamp01(progress)) * n / sr
+        var expected = (when (kind) { Atmos.GARDEN -> 20f; Atmos.HUM -> 2.5f; else -> 2f + 14f * clamp01(progress) }) * n / sr
         while (expected > 0f) {
             if (rng.next() < min(expected, 1f)) {
                 val k = popNext; popNext = (popNext + 1) % 4
-                pops[k].set(rng.range(600f, 3800f), rng.range(0.003f, 0.012f), sr)
+                if (kind == Atmos.GARDEN) pops[k].set(rng.range(800f, 3400f), rng.range(0.008f, 0.03f), sr) else pops[k].set(rng.range(600f, 3800f), rng.range(0.003f, 0.012f), sr)
                 popBurst[k] = (rng.range(0.0003f, 0.001f) * sr).toInt() + 1
                 popAmp[k] = rng.range(0.2f, 0.8f)
                 val p = rng.bi() * 0.8f
@@ -505,8 +517,19 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
     private var dustNext = 0
     private var dustIn = (2f * sr).toInt()
 
+    // Mains hum; insects.
+    private var hum = 0f
+    private val bug = FloatArray(3); private val bugAm = FloatArray(3); private val bugG = FloatArray(3); private val bugLeft = IntArray(3); private val bugOn = BooleanArray(3)
+
+    private fun pop4(): Float {
+        var y = 0f
+        for (k in 0 until 4) { var x = 0f; if (popBurst[k] > 0) { x = noise.white() * popAmp[k]; popBurst[k]-- }; y += pops[k].process(x) }
+        return y
+    }
+
     fun render(dl: FloatArray, dr: FloatArray, sl: FloatArray, srr: FloatArray, off: Int, n: Int) {
-        if (kind == Atmos.FIRE) spawnPops(n)
+        if (kind == Atmos.FIRE || kind == Atmos.GARDEN || kind == Atmos.HUM) spawnPops(n)
+        if (kind == Atmos.NIGHT) for (k in 0..2) { bugLeft[k] -= n; if (bugLeft[k] <= 0) { bugOn[k] = !bugOn[k]; bugLeft[k] = ((if (bugOn[k]) rng.range(0.5f, 1.4f) else rng.range(0.4f, 2.6f)) * sr).toInt() } }
         ctl -= n
         if (ctl <= 0) {
             ctl = 256
@@ -516,7 +539,8 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
                     lp.set(350f + 1400f * w * w, 0.5f, sr)
                 }
                 Atmos.RAIN -> lp.set(2600f, 0.5f, sr)
-                Atmos.BREEZE -> { gust = 0.3f + 0.7f * Sine.at01(wavePh).let { it * it }; lp.set(2500f + 2500f * gust, 0.7f, sr) }
+                Atmos.WIND -> { gust = 0.25f + 0.75f * Sine.at01(wavePh).let { it * it }; lp.set(260f + 520f * gust, 1.8f, sr) }
+                Atmos.BREEZE, Atmos.GARDEN -> { gust = 0.3f + 0.7f * Sine.at01(wavePh).let { it * it }; lp.set(2500f + 2500f * gust, 0.7f, sr) }
                 else -> lp.set(1200f, 0.6f, sr)
             }
         }
@@ -540,6 +564,38 @@ private class AtmosGen(private val sr: Float, private val kind: Atmos, private v
                     lp.process(noise.pink())
                     val y = lp.bp * 0.08f * level
                     yl += y; yr += y
+                }
+                Atmos.WIND -> {
+                    wavePh += waveRate / sr; if (wavePh >= 1f) { wavePh -= 1f; waveRate = 1f / rng.range(7f, 13f) }
+                    lp.process(noise.pink())
+                    val y = lp.bp * 0.13f * gust * level
+                    yl += y; yr += y * 0.85f + lp.lp * 0.01f * level
+                    send += y * 0.35f
+                }
+                Atmos.HUM -> {
+                    hum += 100f / sr; if (hum >= 1f) hum -= 1f
+                    val p2 = hum * 2f
+                    val h = (Sine.at01(hum) + 0.4f * Sine.at01(p2 - p2.toInt())) * 0.012f * level
+                    val p = pop4()
+                    yl += h + p * 0.05f * level; yr += h + p * 0.05f * level
+                }
+                Atmos.NIGHT -> {
+                    val y = lp2.lp(noise.pink()) * 0.05f * level
+                    yl += y; yr += y
+                    for (k in 0..2) {
+                        bugG[k] += 0.0012f * ((if (bugOn[k]) 1f else 0f) - bugG[k])
+                        bug[k] += (4100f + 420f * k) / sr; if (bug[k] >= 1f) bug[k] -= 1f
+                        bugAm[k] += (29f + 5f * k) / sr; if (bugAm[k] >= 1f) bugAm[k] -= 1f
+                        val e = 0.5f - 0.5f * Sine.cos01(bugAm[k]); val b = Sine.at01(bug[k]) * e * e * bugG[k] * 0.010f * level
+                        yl += b * (0.4f + 0.3f * k); yr += b * (1f - 0.3f * k)
+                    }
+                }
+                Atmos.GARDEN -> {
+                    wavePh += waveRate / sr; if (wavePh >= 1f) { wavePh -= 1f; waveRate = 1f / rng.range(6f, 11f) }
+                    lp.process(noise.pink())
+                    val y = lp.bp * 0.03f * gust * level; val p = pop4() * 0.045f * level
+                    yl += y + p * 0.6f; yr += y + p
+                    send += p * 0.6f
                 }
                 Atmos.BREEZE -> {
                     wavePh += waveRate / sr; if (wavePh >= 1f) { wavePh -= 1f; waveRate = 1f / rng.range(6f, 11f) }

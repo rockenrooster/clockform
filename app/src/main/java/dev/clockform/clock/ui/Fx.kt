@@ -2,42 +2,36 @@ package dev.clockform.clock.ui
 
 import android.os.SystemClock
 import dev.clockform.clock.audio.Feedback
-import dev.clockform.clock.core.BurstKind
 import dev.clockform.clock.core.Cue
-import dev.clockform.clock.core.SceneBus
-import dev.clockform.clock.core.SceneEvent
+import dev.clockform.clock.core.Pulse
+import dev.clockform.clock.core.SceneState
 
 /**
- * The UI's single door to sound + haptics + scene impulses. Every interaction goes through here so that the
- * audible, tactile and visual halves of a moment always fire together.
+ * The interface's one door to sound, touch and the world behind it, so that what is heard, felt and seen always
+ * happens together. Main thread.
  */
 object Fx {
-    /** Surface width in px, kept current by the stage, for stereo pan from touch x. */
-    @Volatile var surfaceWidth: Float = 1f
+    /** The scene in front and its width in px (for stereo position). */
+    var scene: SceneState? = null
+    var width = 1f
+    private var lastDetent = 0L
 
-    private var lastDetentAt = 0L
+    fun panAt(x: Float): Float = if (x.isNaN()) 0f else ((x / width) * 2f - 1f).coerceIn(-1f, 1f) * 0.6f
 
-    fun cue(cue: Cue, intensity: Float = 1f, pan: Float = 0f) {
-        Feedback.cue(cue, intensity, pan.coerceIn(-1f, 1f))
-    }
+    fun cue(cue: Cue, strength: Float = 1f, pan: Float = 0f) = Feedback.cue(cue, strength, pan.coerceIn(-1f, 1f))
 
-    /** Detents fire fast under a flick; keep them from smearing into noise (and from flooding the vibrator). */
-    fun detent(major: Boolean, intensity: Float = 1f, pan: Float = 0f) {
+    /** Detents follow each other fast under a flick; they must not smear into noise. */
+    fun detent(major: Boolean, strength: Float = 1f, pan: Float = 0f) {
         val now = SystemClock.uptimeMillis()
-        if (!major && now - lastDetentAt < 22L) return
-        lastDetentAt = now
-        cue(if (major) Cue.DETENT_MAJOR else Cue.DETENT, intensity, pan)
+        if (now - lastDetent < if (major) 12L else 24L) return
+        lastDetent = now
+        cue(if (major) Cue.DETENT_MAJOR else Cue.DETENT, strength, pan)
     }
 
-    fun burst(kind: BurstKind, x: Float = Float.NaN, y: Float = Float.NaN, strength: Float = 1f) {
-        SceneBus.post(SceneEvent.Burst(kind, x, y, strength))
-    }
+    fun pulse(kind: Pulse, x: Float = Float.NaN, y: Float = Float.NaN, strength: Float = 1f) { scene?.pulse(kind, x, y, strength) }
 
-    /** Cue and burst together; the cue is panned to where the burst happens. */
-    fun moment(cue: Cue, kind: BurstKind, x: Float = Float.NaN, y: Float = Float.NaN, strength: Float = 1f) {
+    fun moment(cue: Cue, kind: Pulse, x: Float = Float.NaN, y: Float = Float.NaN, strength: Float = 1f) {
         cue(cue, strength.coerceIn(0f, 1f), panAt(x))
-        burst(kind, x, y, strength)
+        pulse(kind, x, y, strength)
     }
-
-    fun panAt(x: Float): Float = if (x.isNaN()) 0f else ((x / surfaceWidth) * 2f - 1f).coerceIn(-1f, 1f) * 0.6f
 }

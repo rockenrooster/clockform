@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * NEBULA — deep space. Glass tones with beating doublets, granular star-dust, sub swells (with harmonics so phone
  * speakers still carry them) and a vast modulated hall. Key: D Lydian.
  */
-internal class NebulaVoice(sr: Float) : ThemeVoice(sr) {
+internal class NebulaVoice(sr: Float) : StyleVoice(sr) {
     private val d4 = 62; private val a4 = 69; private val d5 = 74; private val fs5 = 78; private val a5 = 81
     private val cs6 = 85; private val d6 = 86; private val e6 = 88; private val fs6 = 90; private val gs6 = 92
     private val a6 = 93; private val d7 = 98

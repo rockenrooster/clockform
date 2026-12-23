@@ -24,6 +24,7 @@ data class TimerBook(
         /** Ids stay below this so per-timer request codes and notification ids never collide. */
         const val MAX_ID = 999
         const val MAX_LABEL = 40
+        const val MAX_ROUNDS = 99
         /** A timer this close to its end counts as finished (timers ending together ring together). */
         const val DUE_TOLERANCE_MS = 1_000L
     }
@@ -33,6 +34,13 @@ data class TimerBook(
     val focused: TimerSnapshot? get() = get(focusedId)
 
     val isFull: Boolean get() = timers.size >= MAX_TIMERS
+
+    /** Adds a running interval timer: [rounds] times [workMs], with [restMs] between them. */
+    fun createInterval(workMs: Long, restMs: Long, rounds: Int, label: String, now: Long): Pair<TimerBook, Int> {
+        if (isFull || workMs <= 0L || rounds <= 0) return this to 0
+        val (book, id) = create(workMs, label, true, now)
+        return book.update(id) { it.copy(workMs = workMs, restMs = restMs.coerceAtLeast(0L), rounds = rounds.coerceAtMost(MAX_ROUNDS)) } to id
+    }
 
     /** Adds a timer and focuses it. Returns the new book and its id (0 when [MAX_TIMERS] already exist). */
     fun create(durationMs: Long, label: String, start: Boolean, now: Long): Pair<TimerBook, Int> {
@@ -58,7 +66,8 @@ data class TimerBook(
         if (durationMs <= 0L) return this to 0
         val f = focused
         if (f != null && f.state == State.IDLE) {
-            val book = update(f.id) { TimerSnapshot(it.id, it.label, State.RUNNING, durationMs, now + durationMs, 0L) }
+            // An interval timer that was reset starts over from its first round.
+            val book = update(f.id) { if (it.isInterval && durationMs == it.workMs) it.copy(state = State.RUNNING, durationMs = durationMs, endElapsed = now + durationMs, remainingMs = 0L, step = 0) else TimerSnapshot(it.id, it.label, State.RUNNING, durationMs, now + durationMs, 0L) }
                 .copy(lastDurationMs = durationMs)
             return book to f.id
         }
@@ -109,6 +118,25 @@ data class TimerBook(
         val rest = timers.filterNot { it.id == id }
         val last = if (gone.durationMs > 0L) gone.durationMs else lastDurationMs
         return copy(timers = rest, focusedId = if (focusedId == id) 0 else focusedId, lastDurationMs = last).settled()
+    }
+
+    /**
+     * Interval timers at the end of a step that is not their last go on with the next one (several, if the phone slept
+     * through them). Returns the ids that moved. Call before [fire].
+     */
+    fun advance(now: Long): Pair<TimerBook, List<Int>> {
+        val moved = ArrayList<Int>()
+        val list = timers.map { t0 ->
+            var t = t0
+            while (t.state == State.RUNNING && t.isInterval && t.step < t.steps - 1 && t.endElapsed - now <= DUE_TOLERANCE_MS) {
+                val step = t.step + 1
+                val length = if (t.restMs > 0L && step % 2 == 1) t.restMs else t.workMs
+                t = t.copy(step = step, durationMs = length, endElapsed = t.endElapsed + length)
+            }
+            if (t !== t0) moved += t.id
+            t
+        }
+        return (if (moved.isEmpty()) this else copy(timers = list)) to moved
     }
 
     /** Every RUNNING timer at (or within [DUE_TOLERANCE_MS] of) its end becomes RINGING. Returns them, focused first. */
@@ -170,7 +198,7 @@ data class TimerBook(
         return copy(timers = timers.map { if (it.id == id) change(it) else it })
     }
 
-    private fun idle(t: TimerSnapshot) = TimerSnapshot(t.id, t.label, State.IDLE, t.durationMs, 0L, 0L)
+    private fun idle(t: TimerSnapshot) = TimerSnapshot(t.id, t.label, State.IDLE, if (t.isInterval) t.workMs else t.durationMs, 0L, 0L, t.workMs, t.restMs, t.rounds, 0)
 
     private fun freeId(): Int {
         var id = nextId.coerceIn(1, MAX_ID)

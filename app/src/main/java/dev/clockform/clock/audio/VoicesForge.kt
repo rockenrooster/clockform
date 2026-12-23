@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * FORGE — black iron and molten metal. Hammer on anvil (heavy modal steel), bellows breaths, crackling embers,
  * quenching hiss and deep iron resonance, in a warm stone workshop. Key: D minor (with a Phrygian edge).
  */
-internal class ForgeVoice(sr: Float) : ThemeVoice(sr) {
+internal class ForgeVoice(sr: Float) : StyleVoice(sr) {
     private val d3 = 50; private val f3 = 53; private val a3 = 57; private val d4 = 62; private val f4 = 65
     private val a4 = 69; private val c5 = 72; private val d5 = 74; private val a5 = 81
 

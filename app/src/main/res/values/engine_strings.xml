@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Lines the scene draws under its numerals -->
+    <string name="hero_no_alarm">No alarm set</string>
+    <string name="hero_alarm_in">in %1$s</string>
+    <string name="hero_ends_at">ends %1$s</string>
+    <string name="hero_paused">paused</string>
+    <string name="hero_times_up">time\'s up</string>
+    <string name="hero_round">round %1$d of %2$d</string>
+    <string name="hero_rest">rest %1$d of %2$d</string>
+</resources>

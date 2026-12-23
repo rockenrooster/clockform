@@ -8,6 +8,7 @@
     <string name="channel_stopwatch">Stopwatch</string>
     <string name="channel_upcoming">Snoozed alarms</string>
     <string name="channel_missed">Missed alarms and timers</string>
+    <string name="channel_interval">Interval timer steps</string>
 
     <!-- Titles -->
     <string name="alarm_title">Alarm</string>
@@ -31,6 +32,7 @@
     <string name="action_dismiss_now">Dismiss now</string>
     <string name="action_snooze">Snooze</string>
     <string name="action_stop">Stop</string>
+    <string name="action_awake">I\'m awake</string>
     <string name="action_add_minute">+1 min</string>
     <string name="action_pause">Pause</string>
     <string name="action_resume">Resume</string>
@@ -38,9 +40,8 @@
     <string name="action_lap">Lap</string>
 
     <!-- Ring screen -->
-    <string name="ring_snooze_label">Snooze %1$d min</string>
-    <string name="ring_hint_alarm">Slide right or hold to dismiss · left to snooze</string>
-    <string name="ring_hint_timer">Slide right or hold to stop · left for +1 min</string>
+    <string name="dawn_title">Good morning</string>
+    <string name="dawn_until">Alarm at %1$s</string>
     <string name="ring_caption_snoozed_once">Snoozed once</string>
     <string name="ring_caption_snoozed">Snoozed %1$d times</string>
 </resources>

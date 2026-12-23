@@ -1,4 +1,191 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">ClockForm</string>
+
+    <!-- Modes -->
+    <string name="mode_clock">Clock</string>
+    <string name="mode_alarm">Alarm</string>
+    <string name="mode_timer">Timer</string>
+    <string name="mode_stopwatch">Stopwatch</string>
+
+    <!-- Common -->
+    <string name="settings">Settings</string>
+    <string name="close">Close</string>
+    <string name="save">Save</string>
+    <string name="done">Done</string>
+    <string name="cancel">Cancel</string>
+    <string name="delete">Delete</string>
+    <string name="undo">Undo</string>
+    <string name="next">Next</string>
+    <string name="off">Off</string>
+    <string name="allow">Allow</string>
+    <string name="share">Share</string>
+    <string name="start">Start</string>
+    <string name="reset">Reset</string>
+    <string name="label">Label</string>
+    <string name="hour">Hour</string>
+    <string name="minute">Minute</string>
+    <string name="today">Today</string>
+    <string name="tomorrow">Tomorrow</string>
+    <string name="minutes_short">%1$d min</string>
+    <string name="brightness">Brightness</string>
+
+    <!-- Clock -->
+    <string name="next_alarm_at">Alarm %1$s</string>
+    <string name="world_clock">World clock</string>
+    <string name="cities_edit">Choose cities</string>
+    <string name="cities_none">See the time in other places under the clock</string>
+    <string name="cities_search">City or country</string>
+
+    <!-- Worlds -->
+    <string name="worlds">Worlds</string>
+    <string name="worlds_open">%1$s. All worlds</string>
+    <string name="world_same">As now</string>
+    <string name="auto_off">Mine</string>
+    <string name="auto_daily">Daily</string>
+    <string name="auto_day_night">Day &amp; night</string>
+    <string name="auto_off_hint">Touch a world to go there. Hold it to make it a favourite.</string>
+    <string name="auto_daily_hint">A different world every day.</string>
+    <string name="auto_daily_fav_hint">One of your favourites every day.</string>
+    <string name="auto_day_night_hint">One world for the day, one for the night. Touch a world to use it for this half of the day.</string>
+    <string name="favourite_added">Favourite: swiping up and down leads through your favourites</string>
+    <string name="favourite_removed">No longer a favourite</string>
+
+    <!-- Alarms -->
+    <string name="alarm_new">New alarm</string>
+    <string name="alarm_edit">Alarm</string>
+    <string name="alarms_none">Sleep in</string>
+    <string name="alarms_none_hint">Or let one of the worlds wake you.</string>
+    <string name="alarm_rings_in">Rings in %1$s</string>
+    <string name="alarm_deleted">Alarm deleted</string>
+    <string name="days_once">Once</string>
+    <string name="days_every">Every day</string>
+    <string name="days_week">Weekdays</string>
+    <string name="days_weekend">Weekends</string>
+    <string name="snoozed_until_short">Snoozed until %1$s</string>
+    <string name="snooze_cancel">End snooze</string>
+    <string name="skipping_until">Skipped · next %1$s</string>
+    <string name="skip_next">Skip next time</string>
+    <string name="skip_undo">Do not skip</string>
+    <string name="skipped_next">The next one is skipped</string>
+    <string name="sound">Sound</string>
+    <string name="alarm_ramp">Rises over</string>
+    <string name="alarm_ramp_hint">From silence to full volume</string>
+    <string name="vibrate">Vibrate</string>
+    <string name="waking">Waking up</string>
+    <string name="dawn">Morning light</string>
+    <string name="dawn_hint">The screen brightens silently before the alarm</string>
+    <string name="task">To stop it</string>
+    <string name="task_none">Slide</string>
+    <string name="task_sums">Sums</string>
+    <string name="task_shake">Shake</string>
+    <string name="task_none_hint">One pull to the right</string>
+    <string name="task_sums_hint">Three sums, until you are awake</string>
+    <string name="task_shake_hint">Shake the phone about thirty times</string>
+    <string name="snooze_length">Snooze</string>
+    <string name="alarm_world">Wake up in</string>
+
+    <!-- Ringing -->
+    <string name="ring_snooze">Snooze %1$d min</string>
+    <string name="ring_slide">Slide to stop</string>
+    <string name="ring_slide_task">Slide to begin</string>
+    <string name="ring_shake">Shake to stop</string>
+
+    <!-- Timers -->
+    <string name="timer_length">Timer length</string>
+    <string name="timer_name">Name</string>
+    <string name="timer_another">Another timer</string>
+    <string name="timer_removed">Timer removed</string>
+    <string name="timer_started">Timer: %1$s</string>
+    <string name="preset_keep">Keep this length</string>
+    <string name="preset_kept">%1$s is kept. Hold it to remove it.</string>
+    <string name="preset_removed">Length removed</string>
+    <string name="intervals">Intervals</string>
+    <string name="interval_work">Work</string>
+    <string name="interval_rest">Rest</string>
+    <string name="interval_rounds">Rounds</string>
+    <string name="interval_total">%1$s in all</string>
+    <string name="drill_focus">Focus</string>
+    <string name="drill_tabata">Tabata</string>
+    <string name="drill_circuit">Circuit</string>
+    <string name="drill_boxing">Boxing</string>
+    <string name="drill_breath">Breathing</string>
+
+    <!-- Stopwatch -->
+    <string name="lap_best">Best</string>
+    <string name="lap_worst">Slowest</string>
+
+    <!-- Bedside -->
+    <string name="bedside">Bedside</string>
+    <string name="bedside_hint">Dim and warm, with sounds to fall asleep to</string>
+    <string name="bedside_leave">Lights on</string>
+    <string name="sleep_sounds">Sleep sounds</string>
+    <string name="sleep_fades">Fades away in %1$s</string>
+
+    <!-- Settings -->
+    <string name="set_clock">Clock</string>
+    <string name="set_24h">Hours</string>
+    <string name="set_24h_system">System</string>
+    <string name="set_24h_12">12 h</string>
+    <string name="set_24h_24">24 h</string>
+    <string name="set_seconds">Show seconds</string>
+    <string name="set_awake">Keep the screen on</string>
+    <string name="set_awake_hint">While ClockForm is open</string>
+    <string name="set_volume">All sounds</string>
+    <string name="set_volume_ui">Controls</string>
+    <string name="set_volume_ambient">Soundscape volume</string>
+    <string name="set_ambient">Soundscape</string>
+    <string name="set_ambient_hint">Every world has its own, never the same twice</string>
+    <string name="set_tick">Ticking seconds</string>
+    <string name="set_chime">Hour chime</string>
+    <string name="set_chime_hint">While the clock is on screen</string>
+    <string name="set_touch">Touch</string>
+    <string name="set_haptics">Vibration</string>
+    <string name="set_volume_keys">Volume keys for the stopwatch</string>
+    <string name="set_volume_keys_hint">Down starts and stops, up takes a lap</string>
+    <string name="set_picture">Picture</string>
+    <string name="set_quality">Detail</string>
+    <string name="set_quality_hint">The picture always adapts to stay smooth; this is its upper limit</string>
+    <string name="q_low">Low</string>
+    <string name="q_medium">Medium</string>
+    <string name="q_high">High</string>
+    <string name="q_ultra">Ultra</string>
+    <string name="set_fps">Frames per second</string>
+    <string name="set_fps_hint">Adaptive is calmer, and saves power, while nothing moves</string>
+    <string name="fps_adaptive">Adaptive</string>
+    <string name="fps_max">Maximum</string>
+    <string name="set_motion">Reduce motion</string>
+    <string name="set_motion_hint">No drifting, tilting or bouncing</string>
+    <string name="set_elsewhere">Beyond the app</string>
+    <string name="set_dream">Screensaver</string>
+    <string name="set_dream_hint">The clock while the phone charges</string>
+    <string name="set_wallpaper">Live wallpaper</string>
+    <string name="set_wallpaper_hint">Your world behind the home screen</string>
+    <string name="set_widget">Widget</string>
+    <string name="set_widget_hint">Time, date and next alarm on the home screen</string>
+    <string name="set_about">About</string>
+    <string name="about_line">Sixteen worlds, drawn and played by the phone itself</string>
+    <string name="about_intro">Show the introduction again</string>
+    <string name="about_source">Source code</string>
+
+    <!-- What Android may still withhold -->
+    <string name="needs">Alarms need this</string>
+    <string name="need_notifications">Allow notifications</string>
+    <string name="need_notifications_why">Without them a ringing alarm cannot show its controls</string>
+    <string name="need_exact">Allow exact alarms</string>
+    <string name="need_exact_why">Without this Android may ring minutes late</string>
+    <string name="need_full_screen">Let alarms fill the lock screen</string>
+    <string name="need_full_screen_why">Without this they ring as a notification only</string>
+
+    <!-- Introduction -->
+    <string name="intro_side">Swipe sideways</string>
+    <string name="intro_side_hint">Clock, alarm, timer and stopwatch lie next to each other.</string>
+    <string name="intro_up">Swipe up or down</string>
+    <string name="intro_up_hint">Each swipe on the clock leads into another of sixteen worlds.</string>
+    <string name="intro_hold">Touch and hold</string>
+    <string name="intro_hold_hint">All the worlds at a glance. And touch anything: the worlds answer.</string>
+    <string name="intro_begin">Begin</string>
+
+    <!-- Elsewhere in the system -->
+    <string name="wallpaper_description">The current ClockForm world</string>
 </resources>

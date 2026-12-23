@@ -127,4 +127,49 @@ class TimerBookTest {
         assertEquals(TimerBook.MAX_LABEL, b[a]!!.label.length)
         assertEquals("Eggs", b.rename(a, " Eggs ")[a]!!.label)
     }
+
+    @Test fun intervalsAlternateWorkAndRestAndRingOnlyAtTheEnd() {
+        val (b0, id) = empty().createInterval(40_000L, 20_000L, 3, "Rope", now)
+        val t = b0[id]!!
+        assertTrue(t.isInterval)
+        assertEquals(5, t.steps) // work, rest, work, rest, work
+        assertEquals(40_000L, t.durationMs)
+        var b = b0
+        val lengths = ArrayList<Long>()
+        var at = now
+        while (true) {
+            at = b[id]!!.endElapsed
+            val (next, moved) = b.advance(at)
+            if (moved.isEmpty()) break
+            b = next
+            lengths += b[id]!!.durationMs
+        }
+        assertEquals(listOf(20_000L, 40_000L, 20_000L, 40_000L), lengths)
+        assertEquals(now + 160_000L, at)
+        val (rung, due) = b.fire(at)
+        assertEquals(listOf(id), due)
+        assertEquals(State.RINGING, rung[id]!!.state)
+    }
+
+    @Test fun anIntervalTimerCatchesUpWhenThePhoneSleptThroughSteps() {
+        val (b0, id) = empty().createInterval(60_000L, 0L, 5, "", now)
+        assertEquals(5, b0[id]!!.steps) // no rest: rounds follow each other
+        val (b, moved) = b0.advance(now + 150_000L)
+        assertEquals(listOf(id), moved)
+        assertEquals(3, b[id]!!.round)
+        assertEquals(now + 180_000L, b[id]!!.endElapsed)
+    }
+
+    @Test fun aResetIntervalTimerStartsFromTheFirstRound() {
+        val (b0, id) = empty().createInterval(30_000L, 10_000L, 4, "", now)
+        val moved = b0.advance(now + 31_000L).first
+        assertTrue(moved[id]!!.isRest)
+        val idle = moved.reset(id)
+        assertEquals(State.IDLE, idle[id]!!.state)
+        assertEquals(30_000L, idle[id]!!.durationMs)
+        val (again, same) = idle.start(30_000L, now + 99_000L)
+        assertEquals(id, same)
+        assertEquals(1, again[id]!!.round)
+        assertTrue(again[id]!!.isInterval)
+    }
 }

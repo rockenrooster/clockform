@@ -2,7 +2,7 @@ package dev.clockform.clock.alarm
 
 import android.content.Context
 import android.os.SystemClock
-import dev.clockform.clock.core.SceneBus
+import dev.clockform.clock.core.TimeBus
 import dev.clockform.clock.core.StopwatchSnapshot
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -68,7 +68,7 @@ object StopwatchController {
 
     private fun apply(next: StopwatchSnapshot) {
         _state.value = next
-        SceneBus.stopwatch = next
+        TimeBus.stopwatch = next
         save(next)
         Notifications.updateStopwatch(app, next)
     }
@@ -92,7 +92,7 @@ object StopwatchController {
     private fun restore() {
         val o = store.read()
         if (o == null) {
-            SceneBus.stopwatch = _state.value
+            TimeBus.stopwatch = _state.value
             return
         }
         val running = o.optBoolean("running", false)
@@ -107,7 +107,7 @@ object StopwatchController {
         }
         val s = StopwatchSnapshot(running, if (running) startElapsed else 0L, accumulated, laps)
         _state.value = s
-        SceneBus.stopwatch = s
+        TimeBus.stopwatch = s
         Notifications.updateStopwatch(app, s)
     }
 }

@@ -1,136 +1,113 @@
-# ClockForm — architecture and contracts
+# ClockForm 2 — architecture
 
-An Android clock / alarm / timer / stopwatch whose point is the experience: real-time GPU scenes, HDR bloom,
-procedural sound, synchronized haptics. Form over function, but alarms and timers must be **exactly as reliable as
-the system clock app**, whatever the renderer is doing.
+One activity shows one of sixteen worlds; the interface is a thin Compose layer over it. Alarms and timers never depend
+on either. Kotlin, Compose *foundation* only (no Material), OpenGL ES 3.0, minSdk 30.
 
-Kotlin, Jetpack Compose (foundation only — **no Material, no stock components**), OpenGL ES 3.0, AudioTrack.
-minSdk 30 (Android 11; API 31+ calls are guarded), targetSdk 36, compileSdk 37. Package `dev.clockform.clock` (debug: `dev.clockform.clock.debug`).
-No third-party libraries beyond what `gradle/libs.versions.toml` lists. No downloaded assets: fonts are system fonts,
-all sound is synthesised at runtime, all imagery is shaders.
+```
+core/      Types (Mode, StyleId, Cue, timers, alarms), SceneState (what one scene shows), TimeBus (time shared by all scenes), SettingsStore
+styles/    the registry of worlds (titles, colours, material, label font) and the small simulations two of them need
+engine/    the renderer; one SceneThread per surface. FlatScene draws a plain clock where there is no OpenGL ES 3
+audio/     synthesis: cues, soundscapes, alarm pieces; Mixer (low latency), AlarmVoice (alarm stream)
+haptics/   one pattern per cue; the breathing wake-up vibration
+alarm/     alarms, timers, stopwatch, scheduling, the ring service and the ring screen
+ui/        the interface: Stage (gestures, bars), pages, sheets, controls (Kit), materials (Material), icons, RingScreen
+extras/    live wallpaper, screensaver, sleep sounds, home-screen widget, tile, shortcuts, assistant intents
+update/    the in-app updater (GitHub releases); its face is ui/UpdateUi.kt
+dev/       remote control for debug and staging builds
+```
 
-## Shared code (owned by the lead; read, don't edit)
+## One truth for time
 
-- `core/Contracts.kt` — `Mode`, `ThemeId`, `Quality`, `Settings`, `Cue`, `AlarmTone`, `Alarm`, `TimerSnapshot`,
-  `StopwatchSnapshot`, `BurstKind`, `SceneEvent`, **`SceneBus`** (app → renderer, volatile fields + event queue).
-- `core/SettingsStore.kt` — `SettingsStore.init/state/value/update/is24h`; mirrors settings into `SceneBus`.
-- `core/ThemeSpec.kt` — `ThemeSpec`, `FontSpec`, `NumeralMotion`, `ParticleStyle`, `ParticleKind`, `PostFx`, `UiPalette`.
-- `theme/Themes.kt` — registry: `Themes.spec(id)`, `Themes.all`.
-- `ClockFormApp.kt` — init order: SettingsStore, Notifications.ensureChannels, AlarmRepository.init, Haptics.init, Sound.init.
-- `assets/shaders/common.glsl` — the scene-shader prelude: **every uniform a theme may use** and helper functions.
-- `AndroidManifest.xml` — every component and permission (component class names below are fixed by it).
-- `scripts/check-shaders.ps1` — validates theme shaders offline with glslangValidator exactly as the engine
-  assembles them. `scripts/check-shaders.ps1 -Path x.frag` checks a standalone shader.
+`TimeBus` holds the timers, the stopwatch and the next alarm (elapsedRealtime based where it matters). The controllers in
+`alarm/` write it, every scene reads it each frame. A scene itself is described by a `SceneState`: the host writes plain
+volatile fields (mode, box for the numerals, veil, night, ringing ...), the engine does all smoothing. So the activity, the
+ring screen, the screensaver and the wallpaper are the same code with different hosts.
 
-If a contract needs to change, don't edit the shared file: say so in your final report and work around it.
+## Engine
 
-## Ownership (each agent writes only its own files)
+A world is one GLSL file, `assets/shaders/styles/<id>.glsl`, divided by `//@` lines:
 
-| Package / files | Owner |
+| Section | What it is |
 |---|---|
-| `render/**`, `assets/shaders/engine/**` | Engine |
-| `theme/OrreryTheme.kt`, `assets/shaders/themes/orrery.frag` | Theme: Orrery |
-| `theme/NebulaTheme.kt`, `assets/shaders/themes/nebula.frag` | Theme: Nebula |
-| `theme/AbyssTheme.kt`, `assets/shaders/themes/abyss.frag` | Theme: Abyss |
-| `theme/NeonRainTheme.kt`, `assets/shaders/themes/neon_rain.frag` | Theme: Neon Rain |
-| `theme/PrismTheme.kt`, `assets/shaders/themes/prism.frag` | Theme: Prism |
-| `theme/ForgeTheme.kt`, `assets/shaders/themes/forge.frag` | Theme: Forge |
-| `audio/**`, `haptics/**` | Sound & haptics |
-| `alarm/**` (incl. `RingActivity`, `RingService`, receivers, notifications) | Time & reliability |
-| `MainActivity.kt`, `ui/**`, launcher icon (`res/mipmap-anydpi/ic_launcher.xml`, `res/drawable/ic_launcher_*.xml`) | UI shell |
+| `//@hero` | the numerals: line or stack, glyph set, pen, weight, how they change |
+| `//@post` | exposure, bloom, vignette, grain, saturation, contrast |
+| `//@common` | code for all sections |
+| `//@frame` | values that are the same for the whole picture, one `type name = value;` a line: worked out once per frame (in the vertex shader), there for back, main and numerals |
+| `//@bake NAME` | a texture made once per size on the loader thread, in tiles: a whole `void main()` that writes `o` |
+| `//@back` | soft things at 1/4 size: `vec4 back(vec2 P)` |
+| `//@main` | the scene at the adaptive scale: `vec3 world(vec2 P)` |
+| `//@sprites NAME` | instanced quads: `//@vert`, `//@frag` with `vec4 sprite()` |
+| `//@numerals` | the numerals' material: `vec4 numeral(vec2 P)`, premultiplied, HDR |
 
-## Public APIs (exact names — other packages call these)
+`P` is in screen pixels from the bottom left. `lib/frame.glsl` documents the uniform block all programs share; `lib/core.glsl`,
+`lib/ink.glsl` and `lib/hero.glsl` have the tools (noise, distance to the numerals, their light).
 
-### Engine — `dev.clockform.clock.render`
-- `class ClockSurfaceView(context: Context) : GLSurfaceView` — the whole scene. Hosts make it with `SceneViews.create()`
-  and call `SceneViews.resume()`/`pause()`: without OpenGL ES 3 they get `FlatSceneView` instead (Canvas: the theme
-  palette and the same hero text via `HeroText.plain`, every control working).
-  It does not consume touches (the Compose overlay forwards them as `SceneEvent.Touch`). Reads `SceneBus` each frame.
-- `object DisplayRate { fun apply(activity: Activity) }` — picks the display's highest refresh mode (honouring
-  `SceneBus.fpsCap`); call in `onCreate` and again when the fps setting changes.
-- `object RenderStats { @Volatile var fps: Float; @Volatile var frameMs: Float; @Volatile var renderScale: Float }`.
+A frame: **field** (distance to the numerals, as fine as they are painted, only the figures that changed) → **glyph light** (the numerals small and blurred: what
+they throw on the world) → **back** → **main** + sprites (HDR, adaptive scale; the last frame's bloom is added here) → **bloom** →
+**ink** (the numerals' material) → **final** (native size: tone mapping, crisp outlines, labels, front sprites).
 
-### Sound & haptics — `dev.clockform.clock.audio`, `dev.clockform.clock.haptics`
-- `object Sound { fun init(context: Context); fun play(cue: Cue, intensity: Float = 1f, pan: Float = 0f);
-  fun setForeground(visible: Boolean); fun previewTone(tone: AlarmTone); fun stopPreview() }` — ambient soundscape
-  runs only while foreground and `Settings.ambientOn`; follows `SceneBus.theme` and settings changes on its own
-  (collect `SettingsStore.state`).
-- `object Haptics { fun init(context: Context); fun play(cue: Cue, intensity: Float = 1f); fun alarmPulse(level: Float) }`.
-- `object Feedback { fun cue(cue: Cue, intensity: Float = 1f, pan: Float = 0f) }` — sound + haptic together, in sync.
-  **UI code calls `Feedback.cue`**, not Sound/Haptics directly.
-- `class AlarmVoice(context: Context, tone: AlarmTone, rampSeconds: Int) { fun start(); fun stop();
-  val level: Float /* current loudness ramp 0..1, for visuals */ }` — streams on `USAGE_ALARM`, plays even when
-  the app's own volume settings are 0 (alarm volume is the system alarm stream), loops until stopped.
+- *Glyphs* are pen strokes (`assets/glyphs/*.txt`) or a system font's outlines, turned into atlases on the GPU. No image files.
+- *Loader*: its own thread and shared context; compiles, bakes, warms up; the old world runs on until the new one is ready, then
+  is frozen into a texture and wiped away. Program binaries are cached in `cacheDir/gl2`.
+- *Load control*: GL fences measure how long the GPU takes; `SceneScale` moves the scale of main, field and ink (outlines are
+  sharpened when they are brought to the screen). It is remembered per world. Small figures would suffer: the *loupe* paints
+  them once more at the screen's own resolution, which costs next to nothing.
+- *Frame pacing*: a Choreographer on the render thread; the display's rate while something happens, calmer at rest, 30 at night and
+  behind a sheet that covers the world.
+- *Night*: the final pass turns everything to embers; a light world (`uBase.w`) becomes its own negative, or it would light the room.
+- Nothing is allocated per frame.
 
-### Time & reliability — `dev.clockform.clock.alarm`
-- `object Notifications { fun ensureChannels(context: Context) }`
-- `object AlarmRepository { fun init(context: Context); val alarms: StateFlow<List<Alarm>>; fun upsert(alarm: Alarm): Alarm
-  /* id 0 = new */; fun delete(id: Int); fun setEnabled(id: Int, enabled: Boolean); fun nextTrigger(alarm: Alarm, nowMs: Long): Long }`
-  — persists, reschedules on every change, keeps `SceneBus.nextAlarmAt` current. `init` also inits the two below.
-- `object TimerController` — SEVERAL TIMERS AT ONCE (max 8), each an independent `TimerSnapshot` with a unique `id`:
-  `val timers: StateFlow<List<TimerSnapshot>>` (creation order); `val focusedId: StateFlow<Int>` (0 = none; the one
-  the hero shows); `val state: StateFlow<TimerSnapshot>` (= the focused timer, compat);
-  `fun create(durationMs: Long, label: String = "", start: Boolean = true): Int` (returns id, focuses it);
-  `fun start(durationMs: Long)` (compat: starts the focused IDLE timer, else creates a new one); `fun focus(id: Int)`;
-  `fun pause(id: Int = focusedId.value)`; `fun resume(id: Int = focusedId.value)`; `fun reset(id: Int = focusedId.value)`;
-  `fun addMs(ms: Long, id: Int = focusedId.value)`; `fun remove(id: Int)`; `fun rename(id: Int, label: String)`.
-  Each running timer has its own exact alarm and ongoing notification; timers ending together ring together.
-  Mirrors into `SceneBus.timer` (focused) and `SceneBus.timers` (all).
-- `object StopwatchController { val state: StateFlow<StopwatchSnapshot>; fun start(); fun pause(); fun reset(); fun lap() }`
-  — mirrors into `SceneBus.stopwatch`.
-- Components: `AlarmReceiver`, `BootReceiver`, `RingService`, `RingActivity` (hosts `ClockSurfaceView`, drives
-  `SceneBus.ringing` from `AlarmVoice.level`).
+What keeps a world fast on a phone (all of it learned the hard way; `stats on` logs the GPU time of every pass):
 
-### UI shell — `dev.clockform.clock` / `.ui`
-- `MainActivity` hosts `ClockSurfaceView` under a Compose overlay. Debug/test intent extras:
-  `--es theme <ThemeId>`, `--es mode <Mode>`, `--es quality <Quality>`, `--ez panel true` (opens settings).
-- Layout contract: the UI publishes `SceneBus.insetTopPx/insetBottomPx/insetLeftPx/insetRightPx` (landscape puts
-  controls in a right-hand column). The engine centres the hero at x = insetLeft + (W - insetLeft - insetRight) / 2,
-  y = insetTop + heroY * (H - insetTop - insetBottom), sized to fit that band.
-- `ui/Conductor` — the timeline of timed audiovisual moments while the app is visible: clock tick (if enabled),
-  minute and hour chimes, timer final-10-second ticks, stopwatch minute milestones. Each moment fires
-  `Feedback.cue(...)` and `SceneBus.post(Burst(...))` together.
+- A `continue` or `return` inside a loop over things saves nothing: the compiler computes both sides for every pixel. What covers
+  little of the screen (clouds, screws, sails) belongs in `//@sprites`, not in `//@main`.
+- What does not depend on the pixel belongs in `//@frame`: positions, palettes, angles.
+- Tables are `const` and outside functions. An array filled inside a function is copied to memory for every pixel: one such table
+  made a pass take 319 ms instead of 5.
+- When the GPU is full, the interface waits for it too: a slow world makes scrolling stutter.
+- Vertices that each look round for themselves, with multisampling, can bring a GPU down altogether (Kinetic did, on an
+  Adreno 619 at 30 fps, whenever the system wanted the GPU in between). What is the same for a whole pin is worked out once.
 
-## Rendering pipeline (engine)
+**A lost GPU.** After a fault some drivers go on accepting commands and draw nothing any more, without telling anyone. `Pulse` paints
+one texel a second and reads it back; when it does not arrive, `SceneThread` starts again with a new context, the second time
+without multisampling. The dead context may only be let go and destroyed: making it current once more ends the process.
 
-1. **Text layer** (RGBA8, scene resolution): SDF glyph quads from a CPU-generated SDF atlas of the theme's
-   `FontSpec`, MAX-blended. Channels per `common.glsl` (`r` primary SDF, `g` secondary SDF, `b` per-glyph
-   transition phase, `a` glyph id). The engine composes the strings per mode and animates glyph changes per
-   `ThemeSpec.numeralMotion` with spring physics.
-2. **Theme pass**: full-screen triangle, theme fragment shader assembled as described in `common.glsl`, into an
-   HDR target (RGBA16F when renderable, else RGBA8 with a pre-exposure), at render scale. The theme draws
-   everything: environment, hero object, and **the numerals' material** (it samples `uText`), so numerals can be
-   refracted, lit, reflected, dissolved by the theme.
-3. **Particles** (engine): ambient `ParticleStyle` + event bursts, additive or alpha, into the HDR target.
-4. **Bloom**: soft-knee threshold, down/up mip chain; **composite**: exposure, filmic tone map, bloom, chromatic
-   aberration, vignette, grain + dither, veil defocus, theme cross-fade (both themes rendered during a change).
-5. `uPrev` = the previous theme-pass output (ping-pong), for trails and feedback.
+## Sound and touch
 
-Frame pacing: render at the display's native rate (60/90/120/144) via `Surface.setFrameRate` and the preferred
-display mode; `fpsCap` drops frames evenly; adaptive render scale holds the frame budget; thermal status and
-battery saver lower quality. Rendering stops when not visible.
+`Feedback.cue(cue)` plays both, the vibration delayed by the measured audio latency. Each world has a `StyleVoice` that renders
+every `Cue` ahead of time (`CueBank`, kept in `cacheDir/cues`; raise `CueBank.VERSION` when any cue changes). The ten newer worlds
+describe their instruments (`KitVoice`) and compose only their signature cues themselves. `AmbientEngine` plays the soundscapes on
+the mixer thread. `AlarmSynth` performs a `Score` that grows over the alarm's ramp. `AudioTest` renders everything; with
+`CF_AUDIO_DIR` set it writes WAV files that `scripts/listen.py` turns into spectrograms.
 
-## Themes (each a world, not a palette)
+## Alarms
 
-| Id | Title | Identity |
-|---|---|---|
-| ORRERY | Grand Complication | Luxury horology in macro: brass, steel, sapphire, ruby jewels, guilloché, warm key light, volumetric dust beams. |
-| NEBULA | Event Horizon | Deep space: raymarched volumetric nebula, a black hole whose accretion disc is the seconds, lensing around the numerals. |
-| ABYSS | Abyss | Under the sea: caustics, god rays, bioluminescence, liquid-glass numerals, the timer as draining water. |
-| NEON_RAIN | Night Glass | Rain on a window over a neon city: droplets refracting bokeh, neon-tube numerals, wet reflections. |
-| PRISM | Prism | Bright daylight: white marble, cut-glass prisms, spectral caustics and rainbow dispersion; the one light theme. |
-| FORGE | Forge | Black iron and molten metal: glowing seams, pouring metal, embers, heat shimmer; numerals cast in liquid steel. |
+The rules that must not break:
 
-A theme = `ThemeSpec` (Kotlin) + one fragment shader. It must respond visibly to every uniform group:
-mode weights (each mode has its own composition inside the world), timer fraction/urgency/completion, stopwatch
-sweep and laps, alarm ringing ramp (a sunrise-like awakening), touch, bursts, energy, veil, motion.
+1. `setAlarmClock` for alarms and timers, one entry per timer; everything is stored in device-protected JSON (`JsonFile`, atomic),
+   so it works before the first unlock. `BootReceiver` re-derives all triggers after a reboot, an update, a clock or zone change.
+   What was due while the phone was off or starting still rings up to 15 minutes late (`AlarmMath.graceAfterStart`).
+2. `RingService` rings, vibrates and times out by itself. `RingActivity` only shows and passes on decisions.
+3. If the service may not start, the full-screen notification starts it through the activity (`postRingFallback`).
+4. A vibration must be renewed or it stops by itself (`Haptics.alarmPulse`).
+   If the process dies while an alarm rings, Android hands the same order to a new `RingService` (`START_REDELIVER_INTENT`).
+5. Only one voice is ever heard; overlapping alarms join or queue.
+6. Class names, JSON keys and `StyleId`/`AlarmTone` names are stored on phones: never rename them.
 
-## Reliability rules (time & reliability)
+New in 2: skip the next occurrence, snooze length per alarm, morning light (`RingKind.DAWN`: a silent session before the alarm, with
+its own scheduler entry, so its failure cannot touch the alarm), wake-up tasks (only the ring screen can stop such an alarm),
+interval timers (`TimerBook.advance`).
 
-- Alarms and timer ends use `AlarmManager.setAlarmClock()` (exact, Doze-exempt). Times are recomputed from the
-  wall clock for alarms and from `elapsedRealtime` for timers; state is persisted in **device-protected** storage
-  so it survives reboot before first unlock; `BootReceiver` reschedules.
-- Ringing: `AlarmReceiver` → foreground `RingService` (wake lock, `AlarmVoice`, vibration, full-screen-intent
-  notification) → `RingActivity`. The sound must start even if the activity never shows. Dismiss/snooze work from
-  the notification too. Missed alarms (fired while powered off) are not rung late.
-- Nothing about alarm accuracy may depend on the renderer, the activity, or the app being in memory.
+## Interface
+
+`Stage` is the state (mode, panel, bedside, the alarm being edited); `StageScreen` lays out the layers and translates state into
+`SceneState`. Pages use `Controls`, which measures them and gives the numerals whatever room is left. The current world lends the
+interface its colours, lettering and `Material` (glass, crystal, metal, ink, flaps, poster, neon, card, clay); controls only
+report how far they are pressed and switched on. Colours are read while drawing, so changing worlds does not recompose.
+`Fx` fires sound, touch and a pulse in the world together. Motion scales with `Settings.motion`.
+
+## Development
+
+`scripts/preview` renders worlds in a browser (`node scripts/preview/serve.mjs`, then `/shot?file=...&style=...`) with the same
+shader sources; `check-shaders.py` compiles every shader as the engine assembles it. On a device `DevReceiver` changes worlds,
+freezes the time, shows load statistics and reloads shaders pushed to `files/dev`.

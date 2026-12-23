@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * ORRERY — luxury horology in macro. Escapement ticks, jewelled ratchet detents, music-box tines, a celesta,
  * minute-repeater wire gongs (Westminster-like hour), all in a warm small salon. Key: E major.
  */
-internal class OrreryVoice(sr: Float) : ThemeVoice(sr) {
+internal class OrreryVoice(sr: Float) : StyleVoice(sr) {
     private val e4 = 64; private val b4 = 71; private val e5 = 76; private val fs5 = 78; private val gs5 = 80
     private val a5 = 81; private val b5 = 83; private val cs6 = 85; private val e6 = 88; private val gs6 = 92
     private val b6 = 95; private val e7 = 100

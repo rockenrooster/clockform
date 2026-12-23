@@ -126,4 +126,37 @@ class AlarmMathTest {
         assertEquals("0:00", AlarmMath.formatDuration(999, roundUp = false))
         assertEquals("1:05:00", AlarmMath.formatDuration(3_900_000))
     }
+
+    @Test fun skippingTheNextOccurrenceRingsTheOneAfter() {
+        val now = at(utc, 2026, 12, 15, 21, 0) // a Tuesday evening
+        val a = Alarm(1, 7, 0, days = AlarmMath.WEEKDAYS)
+        val wednesday = AlarmMath.nextTrigger(a, now, utc)
+        assertEquals(at(utc, 2026, 12, 16, 7, 0), wednesday)
+        val skipped = a.copy(skipUntil = wednesday + 1_000L)
+        assertEquals(at(utc, 2026, 12, 17, 7, 0), AlarmMath.nextTrigger(skipped, now, utc))
+        // Once the skipped morning has passed, the skip changes nothing any more.
+        val later = at(utc, 2026, 12, 16, 12, 0)
+        assertEquals(AlarmMath.nextTrigger(a, later, utc), AlarmMath.nextTrigger(skipped, later, utc))
+    }
+
+    @Test fun anAlarmDueWhileThePhoneRestartedRingsLate() {
+        val t = at(utc, 2026, 12, 16, 7, 0); val min = 60_000L
+        fun due(now: Long, up: Long) = AlarmMath.classify(t, now, AlarmMath.graceAfterStart(t, now, up))
+        // Off at 6:59, back at 7:02, looked at half a minute later.
+        assertEquals(AlarmMath.Due.RING, due(t + 150_000L, 30_000L))
+        // Started at 6:58; the app was only woken at 7:02.
+        assertEquals(AlarmMath.Due.RING, due(t + 2 * min, 4 * min))
+        // Off until 7:20: too late to be of use, reported as missed.
+        assertEquals(AlarmMath.Due.MISSED, due(t + 20 * min, 1 * min))
+        // The phone has been on for a day: a trigger that is five minutes old comes from a clock put forward.
+        assertEquals(AlarmMath.Due.MISSED, due(t + 5 * min, 24 * 60 * min))
+    }
+
+    @Test fun aLateDeliveryStillRingsButAnOldTriggerAfterAClockChangeDoesNot() {
+        val t = at(utc, 2026, 12, 16, 7, 0)
+        val now = t + 6 * 60_000L
+        assertEquals(AlarmMath.Due.RING, AlarmMath.classify(t, now, AlarmMath.LATE_GRACE_MS))
+        assertEquals(AlarmMath.Due.MISSED, AlarmMath.classify(t, now))
+        assertEquals(AlarmMath.Due.MISSED, AlarmMath.classify(t, t + 16 * 60_000L, AlarmMath.LATE_GRACE_MS))
+    }
 }

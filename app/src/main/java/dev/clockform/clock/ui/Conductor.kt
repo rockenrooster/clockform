@@ -3,13 +3,15 @@ package dev.clockform.clock.ui
 import android.os.SystemClock
 import dev.clockform.clock.alarm.StopwatchController
 import dev.clockform.clock.alarm.TimerController
-import dev.clockform.clock.core.BurstKind
 import dev.clockform.clock.core.Cue
 import dev.clockform.clock.core.Mode
-import dev.clockform.clock.core.SceneBus
+import dev.clockform.clock.core.Pulse
+import dev.clockform.clock.core.SceneState
 import dev.clockform.clock.core.SettingsStore
 import dev.clockform.clock.core.StopwatchSnapshot
 import dev.clockform.clock.core.TimerSnapshot
+import java.time.Instant
+import java.time.ZoneId
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -18,93 +20,59 @@ import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
-import java.time.Instant
-import java.time.ZoneId
 
 /**
- * The timeline of timed audiovisual moments while the app is visible (MainActivity starts it in onStart and stops
- * it in onStop). Every moment fires Feedback.cue and a scene Burst together, aligned to real boundaries:
- * wall-clock seconds for the clock, the timer's own end time for its final ten seconds, the stopwatch's elapsed
- * minutes. The ringing itself belongs to the alarm package.
+ * Moments that come by themselves while the app is visible: the hour, a timer's last ten seconds, a round of an
+ * interval, a stopwatch's minutes. Each is heard, felt and seen at once, on the true second. Ringing belongs to alarm/.
  */
 object Conductor {
     private var scope: CoroutineScope? = null
-    /** Last seen state per timer id, to catch RUNNING → RINGING. */
-    private val lastTimerState = HashMap<Int, TimerSnapshot.State>()
+    private val seen = HashMap<Int, TimerSnapshot.State>()
     private var tock = false
 
-    fun start() {
+    fun start(scene: SceneState) {
         if (scope != null) return
         val s = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
         scope = s
-        lastTimerState.clear()
-        TimerController.timers.value.forEach { lastTimerState[it.id] = it.state }
-        s.launch { clock() }
-        // Every timer counts down its own last ten seconds, focused or not.
-        s.launch {
-            TimerController.timers.collectLatest { list ->
-                coroutineScope { for (t in list) launch { timer(t) } }
-            }
-        }
-        s.launch { StopwatchController.state.collectLatest { stopwatch(it) } }
+        seen.clear(); TimerController.timers.value.forEach { seen[it.id] = it.state }
+        TimerController.onStep = { t -> Fx.moment(if (t.isRest) Cue.TIMER_SET else Cue.MINUTE_CHIME, Pulse.MILESTONE); true }
+        s.launch { clock(scene) }
+        s.launch { TimerController.timers.collectLatest { list -> coroutineScope { for (t in list) launch { timer(t) } } } }
+        s.launch { StopwatchController.state.collectLatest { watch(it) } }
     }
 
-    fun stop() {
-        scope?.cancel()
-        scope = null
-    }
+    fun stop() { scope?.cancel(); scope = null; TimerController.onStep = null }
 
-    private fun settledIn(mode: Mode) = SceneBus.mode == mode && SceneBus.modeDrag.isNaN()
-
-    /** Clock tick (if enabled), minute chime, hour chime — on the clock face only. */
-    private suspend fun clock() {
+    private suspend fun clock(scene: SceneState) {
         while (true) {
-            val now = System.currentTimeMillis()
-            delay(1000L - now % 1000L + 3L)
-            // Round to the nearest second so a slightly early or late wake still names the right one.
-            val sec = (System.currentTimeMillis() + 300L) / 1000L
-            if (!settledIn(Mode.CLOCK)) continue
-            val t = Instant.ofEpochSecond(sec).atZone(ZoneId.systemDefault())
-            val calm = SceneBus.veil < 0.5f
+            delay(1000L - System.currentTimeMillis() % 1000L + 3L)
+            if (scene.mode != Mode.CLOCK || !scene.modeDrag.isNaN() || scene.night > 0.5f) continue
+            // The nearest second, so that waking a little early or late still names the right one.
+            val t = Instant.ofEpochSecond((System.currentTimeMillis() + 300L) / 1000L).atZone(ZoneId.systemDefault())
+            val s = SettingsStore.value
             when {
-                t.second == 0 && t.minute == 0 -> Fx.moment(Cue.HOUR_CHIME, BurstKind.MILESTONE, strength = 1f)
-                t.second == 0 -> Fx.moment(Cue.MINUTE_CHIME, BurstKind.MILESTONE, strength = 0.45f)
-                SettingsStore.value.clockTick && calm -> {
-                    tock = !tock
-                    Fx.cue(Cue.CLOCK_TICK, if (tock) 0.5f else 0.42f, if (tock) 0.12f else -0.12f)
-                    Fx.burst(BurstKind.MILESTONE, strength = 0.05f)
-                }
+                t.second == 0 && t.minute == 0 -> { if (s.hourChime) Fx.moment(Cue.HOUR_CHIME, Pulse.MILESTONE) else Fx.pulse(Pulse.MILESTONE) }
+                t.second == 0 -> Fx.pulse(Pulse.MILESTONE, strength = 0.35f)
+                s.clockTick && scene.veil < 0.5f -> { tock = !tock; Fx.cue(Cue.CLOCK_TICK, if (tock) 0.5f else 0.42f, if (tock) 0.12f else -0.12f) }
             }
         }
     }
 
-    /** The last ten seconds: a tick each second, rising in strength; a completion burst when it rings. */
-    private suspend fun timer(s: TimerSnapshot) {
-        val prev = lastTimerState[s.id]
-        lastTimerState[s.id] = s.state
-        if (s.state == TimerSnapshot.State.RINGING && prev == TimerSnapshot.State.RUNNING) {
-            // Visual only: the ring service sounds the completion.
-            Fx.burst(BurstKind.TIMER_COMPLETE, strength = 1f)
-        }
-        if (s.state != TimerSnapshot.State.RUNNING) return
-        for (k in 10 downTo 1) {
-            val at = s.endElapsed - k * 1000L
-            val wait = at - SystemClock.elapsedRealtime()
-            if (wait < -250L) continue // already past this one
+    private suspend fun timer(t: TimerSnapshot) {
+        val was = seen.put(t.id, t.state)
+        if (t.state == TimerSnapshot.State.RINGING && was == TimerSnapshot.State.RUNNING) Fx.pulse(Pulse.TIMER_COMPLETE)
+        if (t.state != TimerSnapshot.State.RUNNING) return
+        // Short interval steps get their last three seconds only.
+        for (k in (if (t.isInterval) 3 else 10) downTo 1) {
+            val wait = t.endElapsed - k * 1000L - SystemClock.elapsedRealtime()
+            if (wait < -250L) continue
             if (wait > 0L) delay(wait)
-            val strength = 0.35f + 0.65f * (10 - k) / 9f
-            Fx.moment(Cue.TIMER_FINAL_TICK, BurstKind.MILESTONE, strength = strength)
+            Fx.moment(Cue.TIMER_FINAL_TICK, Pulse.MILESTONE, strength = 0.35f + 0.65f * (10 - k) / 9f)
         }
     }
 
-    /** Each whole minute of a running stopwatch. */
-    private suspend fun stopwatch(s: StopwatchSnapshot) {
+    private suspend fun watch(s: StopwatchSnapshot) {
         if (!s.running) return
-        while (true) {
-            val e = s.elapsedAt(SystemClock.elapsedRealtime())
-            val next = (e / 60_000L + 1L) * 60_000L
-            delay(next - e)
-            Fx.moment(Cue.MINUTE_CHIME, BurstKind.MILESTONE, strength = 0.6f)
-        }
+        while (true) { val e = s.elapsedAt(SystemClock.elapsedRealtime()); delay((e / 60_000L + 1L) * 60_000L - e); Fx.moment(Cue.MINUTE_CHIME, Pulse.MILESTONE, strength = 0.6f) }
     }
 }

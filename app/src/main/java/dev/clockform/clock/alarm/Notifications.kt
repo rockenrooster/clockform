@@ -28,6 +28,8 @@ object Notifications {
     const val CHANNEL_STOPWATCH = "stopwatch"
     const val CHANNEL_UPCOMING = "upcoming"
     const val CHANNEL_MISSED = "missed"
+    /** Interval timers: work and rest take turns. */
+    const val CHANNEL_INTERVAL = "interval"
 
     internal const val ID_RING = 1
     /** The single-timer build's notification id (only cancelled now). */
@@ -38,6 +40,7 @@ object Notifications {
     internal const val ID_STOPWATCH = 3
     private const val TAG_SNOOZED = "snoozed"
     private const val TAG_MISSED = "missed"
+    private const val TAG_INTERVAL = "interval"
     private const val TAG_MISSED_TIMER = "missed_timer"
 
     fun ensureChannels(context: Context) {
@@ -68,7 +71,11 @@ object Notifications {
             lockscreenVisibility = Notification.VISIBILITY_PUBLIC
         }
         val missed = NotificationChannel(CHANNEL_MISSED, context.getString(R.string.channel_missed), NotificationManager.IMPORTANCE_DEFAULT)
-        nm.createNotificationChannels(listOf(ringing, ringingQuiet, timer, stopwatch, upcoming, missed))
+        val interval = NotificationChannel(CHANNEL_INTERVAL, context.getString(R.string.channel_interval), NotificationManager.IMPORTANCE_HIGH).apply {
+            setShowBadge(false)
+            lockscreenVisibility = Notification.VISIBILITY_PUBLIC
+        }
+        nm.createNotificationChannels(listOf(ringing, ringingQuiet, timer, interval, stopwatch, upcoming, missed))
     }
 
     /** Whether a ringing alarm may take over the screen (API 34+ lets the user revoke USE_FULL_SCREEN_INTENT). */
@@ -112,7 +119,7 @@ object Notifications {
 
     private fun ringBuilder(context: Context, s: RingSession, fullScreen: PendingIntent, notice: RingNotice): Notification.Builder {
         val isTimer = s.kind == RingKind.TIMER
-        val channel = if (notice == RingNotice.QUIET) CHANNEL_RINGING_QUIET else CHANNEL_RINGING
+        val channel = if (notice == RingNotice.QUIET || (s.kind == RingKind.DAWN && notice == RingNotice.HEADS_UP)) CHANNEL_RINGING_QUIET else CHANNEL_RINGING
         val b = Notification.Builder(context, channel)
             .setSmallIcon(if (isTimer) R.drawable.ic_stat_timer else R.drawable.ic_stat_alarm)
             .setContentTitle(s.title)
@@ -128,7 +135,9 @@ object Notifications {
         if (notice == RingNotice.FULL_SCREEN) b.setFullScreenIntent(fullScreen, true)
         if (notice == RingNotice.QUIET) b.setOnlyAlertOnce(true)
         val ids = if (isTimer) s.timerIds.toIntArray() else s.alarms.map { it.id }.toIntArray()
-        if (isTimer) {
+        if (s.kind == RingKind.DAWN) {
+            b.addAction(action(context, R.drawable.ic_stat_alarm, R.string.action_awake, AlarmReceiver.ACTION_RING_DISMISS, AlarmScheduler.REQ_RING_DISMISS, s.kind, ids))
+        } else if (isTimer) {
             b.addAction(action(context, R.drawable.ic_stat_timer, R.string.action_add_minute, AlarmReceiver.ACTION_RING_SNOOZE, AlarmScheduler.REQ_RING_SNOOZE, s.kind, ids))
             b.addAction(action(context, R.drawable.ic_stat_alarm, R.string.action_stop, AlarmReceiver.ACTION_RING_DISMISS, AlarmScheduler.REQ_RING_DISMISS, s.kind, ids))
         } else {
@@ -262,6 +271,21 @@ object Notifications {
             .setContentIntent(AlarmScheduler.showIntent(context, Mode.TIMER))
             .build()
         notify(context, TAG_MISSED_TIMER, t.id, n)
+    }
+
+    /** An interval timer moved on to its next step while nobody was looking at it. */
+    internal fun postInterval(context: Context, t: TimerSnapshot) {
+        val n = Notification.Builder(context, CHANNEL_INTERVAL)
+            .setSmallIcon(R.drawable.ic_stat_timer)
+            .setContentTitle(context.getString(if (t.isRest) R.string.hero_rest else R.string.hero_round, t.round, t.rounds))
+            .setContentText(timerName(context, t))
+            .setCategory(Notification.CATEGORY_ALARM)
+            .setVisibility(Notification.VISIBILITY_PUBLIC)
+            .setAutoCancel(true)
+            .setTimeoutAfter(20_000L)
+            .setContentIntent(AlarmScheduler.showIntent(context, Mode.TIMER))
+            .build()
+        notify(context, TAG_INTERVAL, t.id, n)
     }
 
     // ---- stopwatch ----

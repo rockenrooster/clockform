@@ -1,18 +1,14 @@
-# Installs the debug APK on the emulator, launches with optional extras, waits, screenshots to captures\.
-#   scripts\shot.ps1 [-Theme NEBULA] [-Mode TIMER] [-Name x] [-Wait 4] [-NoInstall]
-param([string]$Theme = '', [string]$Mode = '', [string]$Name = 'shot', [int]$Wait = 4, [switch]$NoInstall, [string]$Extra = '')
+# A screenshot of the running development build, after telling it what to show (dev/DevReceiver.kt lists the commands).
+#   scripts\shot.ps1 -Name sumi-timer [-Do 'style SUMI; mode TIMER; at 10:08:42'] [-Phone moto] [-Wait 3] [-Install]
+# Without -Phone: ClockForm's own emulator (scripts\emulator.ps1). A phone must be locked first (scripts\device.ps1).
+param([Parameter(Mandatory)][string]$Name, [string]$Do = '', [string]$Phone = '', [int]$Wait = 3, [switch]$Install)
 . "$PSScriptRoot\env.ps1"
-$s = $(foreach ($l in @(& $CF_ADB devices)) { if ($l -match '^(emulator-\d+)\s+device') { $Matches[1]; break } })
-if (-not $s) { throw 'no emulator: run scripts\emulator.ps1' }
-if (-not $NoInstall) { & $CF_ADB -s $s install -r -t (Join-Path $CF_ROOT 'app\build\outputs\apk\debug\app-debug.apk') | Out-Null }
-$ex = @()
-if ($Theme) { $ex += @('--es', 'theme', $Theme) }
-if ($Mode) { $ex += @('--es', 'mode', $Mode) }
-if ($Extra) { $ex += ($Extra -split ' ') }
-& $CF_ADB -s $s shell am start -S -n $CF_ACTIVITY @ex | Out-Null
+$s = if ($Phone) { & "$PSScriptRoot\device.ps1" -Do serial -Name $Phone } else { $CF_EMU_SERIAL }
+if ($Install) { & $CF_ADB -s $s install -r -t (Join-Path $CF_APKS 'debug\app-debug.apk') | Select-Object -Last 1 }
+& $CF_ADB -s $s shell am start -n $CF_ACTIVITY --ez mute true --ez introduced true | Out-Null
+if ($Do) { & $CF_ADB -s $s shell "am broadcast -n $CF_APP_ID/dev.clockform.clock.dev.DevReceiver --es do '$Do'" | Out-Null }
 Start-Sleep $Wait
 New-Item -ItemType Directory -Force $CF_CAPTURES | Out-Null
 $png = Join-Path $CF_CAPTURES "$Name.png"
-# cmd keeps the PNG bytes intact
-cmd /c "`"$CF_ADB`" -s $s exec-out screencap -p > `"$png`""
-"$png"
+cmd /c "`"$CF_ADB`" -s $s exec-out screencap -p > `"$png`""   # cmd keeps the PNG's bytes intact
+$png

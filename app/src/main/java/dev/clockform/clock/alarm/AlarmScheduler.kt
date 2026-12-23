@@ -26,6 +26,7 @@ object AlarmScheduler {
     // Request codes: every PendingIntent in this package has its own.
     internal const val REQ_ALARM_FIRE = 100
     internal const val REQ_ALARM_SHOW = 101
+    internal const val REQ_DAWN_FIRE = 102
     /** The single-timer build's fire request code: only cancelled now (migration). */
     private const val REQ_TIMER_FIRE_LEGACY = 200
     internal const val REQ_TIMER_SHOW = 201
@@ -64,6 +65,20 @@ object AlarmScheduler {
     internal fun cancelAlarm(context: Context) {
         context.getSystemService(AlarmManager::class.java)
             .cancel(fireIntent(context, AlarmReceiver.ACTION_FIRE_ALARM, REQ_ALARM_FIRE))
+    }
+
+    /** Exact too, but not an alarm clock entry: the system shows those as the next alarm. */
+    internal fun scheduleDawn(context: Context, atMs: Long) {
+        val am = context.getSystemService(AlarmManager::class.java)
+        val op = fireIntent(context, AlarmReceiver.ACTION_FIRE_DAWN, REQ_DAWN_FIRE)
+        try {
+            if (canScheduleExact(context)) am.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, op)
+            else am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, atMs, op)
+        } catch (e: SecurityException) { Log.w(TAG, "dawn light not scheduled", e) }
+    }
+
+    internal fun cancelDawn(context: Context) {
+        context.getSystemService(AlarmManager::class.java).cancel(fireIntent(context, AlarmReceiver.ACTION_FIRE_DAWN, REQ_DAWN_FIRE))
     }
 
     /** One exact entry per running timer, each with its own request code. */

@@ -89,8 +89,15 @@ internal object Sine {
     }
 }
 
+/** Where chance comes from: the clock, so that no evening sounds like the last; for tests a fixed row of numbers per thread. */
+internal object Seeds {
+    private val fixed = ThreadLocal<Long>()
+    fun fix(seed: Long) = fixed.set(seed)
+    fun next(): Long { val s = fixed.get() ?: return System.nanoTime(); fixed.set(s * 6364136223846793005L + 1442695040888963407L); return s }
+}
+
 /** xorshift64* — fast, decent quality, deterministic per seed. Not thread-safe: one per thread/engine. */
-internal class Rng(seed: Long = System.nanoTime()) {
+internal class Rng(seed: Long = Seeds.next()) {
     private var s: Long = (seed xor 0x5DEECE66DL).let { if (it == 0L) 0x2545F4914F6CDD1DL else it }
 
     fun nextLong(): Long {
@@ -262,7 +269,7 @@ internal class BlepOsc {
 }
 
 /** White / pink noise (Paul Kellet's economy pink filter). */
-internal class Noise(seed: Long = System.nanoTime()) {
+internal class Noise(seed: Long = Seeds.next()) {
     private val rng = Rng(seed)
     private var b0 = 0f; private var b1 = 0f; private var b2 = 0f
     private var br = 0f

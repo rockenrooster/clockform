@@ -3,7 +3,7 @@ package dev.clockform.clock.alarm
 import android.content.Context
 import android.os.SystemClock
 import android.util.Log
-import dev.clockform.clock.core.SceneBus
+import dev.clockform.clock.core.TimeBus
 import dev.clockform.clock.core.TimerSnapshot
 import dev.clockform.clock.core.TimerSnapshot.State
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -20,7 +20,7 @@ import org.json.JSONObject
  * off rings once on boot. Timers ending together ring together.
  *
  * The state logic lives in the pure [TimerBook]; this object persists it (device-protected, atomic), keeps the
- * alarms and notifications consistent with it, and mirrors it into [SceneBus.timers] / [SceneBus.timer].
+ * alarms and notifications consistent with it, and mirrors it into [TimeBus.timers] / [TimeBus.timer].
  * Main thread only.
  */
 object TimerController {
@@ -55,6 +55,17 @@ object TimerController {
         if (id != 0) commit(next)
         return id
     }
+
+    /** Adds a running interval timer: [rounds] times [workMs] with [restMs] between. Returns its id, 0 if 8 exist. */
+    fun createInterval(workMs: Long, restMs: Long, rounds: Int, label: String = ""): Int {
+        if (!initialized) return 0
+        val (next, id) = book.createInterval(workMs, restMs, rounds, label, now())
+        if (id != 0) commit(next)
+        return id
+    }
+
+    /** Told (main thread) when an interval timer starts its next step; true = seen to, no notification needed. */
+    var onStep: ((TimerSnapshot) -> Boolean)? = null
 
     /** Compat: starts the focused IDLE timer with [durationMs]; otherwise creates a new running timer. */
     fun start(durationMs: Long) {
@@ -125,8 +136,14 @@ object TimerController {
      */
     internal fun onFired(context: Context) {
         if (!initialized) return
+        val (stepped, moved) = book.advance(now())
+        if (moved.isNotEmpty()) {
+            commit(stepped)
+            for (id in moved) book[id]?.let { t -> if (onStep?.invoke(t) != true) Notifications.postInterval(context, t) }
+        }
         val (next, due) = book.fire(now())
         if (due.isEmpty()) {
+            if (moved.isNotEmpty()) return
             Log.i(TAG, "timer alarm fired with nothing due; re-arming")
             commit(book, force = true)
             return
@@ -209,8 +226,8 @@ object TimerController {
         _timers.value = list
         _focusedId.value = book.focused?.id ?: 0
         _state.value = focused
-        SceneBus.timers = list
-        SceneBus.timer = focused
+        TimeBus.timers = list
+        TimeBus.timer = focused
     }
 
     private fun save(nowElapsed: Long) {
@@ -224,7 +241,11 @@ object TimerController {
                     .put("duration", t.durationMs)
                     .put("endElapsed", t.endElapsed)
                     .put("remaining", t.remainingMs)
-                    .put("endWall", endWalls[t.id] ?: 0L),
+                    .put("endWall", endWalls[t.id] ?: 0L)
+                    .put("work", t.workMs)
+                    .put("rest", t.restMs)
+                    .put("rounds", t.rounds)
+                    .put("step", t.step),
             )
         }
         store.write(
@@ -257,7 +278,7 @@ object TimerController {
             val state = State.entries.firstOrNull { it.name == t.optString("state") } ?: State.IDLE
             val duration = t.optLong("duration", 0L).coerceAtLeast(0L)
             val remaining = t.optLong("remaining", 0L).coerceAtLeast(0L)
-            return when (state) {
+            val plain = when (state) {
                 State.IDLE -> TimerSnapshot(id, label, State.IDLE, duration, 0L, 0L)
                 State.PAUSED -> TimerSnapshot(id, label, State.PAUSED, duration, 0L, remaining)
                 State.RUNNING -> {
@@ -273,6 +294,7 @@ object TimerController {
                     idle
                 }
             }
+            return plain.copy(workMs = t.optLong("work", 0L), restMs = t.optLong("rest", 0L), rounds = t.optInt("rounds", 0), step = if (plain.state == State.IDLE) 0 else t.optInt("step", 0))
         }
 
         val restored: TimerBook = when {

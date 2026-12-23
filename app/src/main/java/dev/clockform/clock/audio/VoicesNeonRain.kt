@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * NEON_RAIN — synthwave behind wet glass. Analog plucks (PolyBLEP + resonant SVF), tape-saturated clicks,
  * raindrops on glass, gated reverb and ping-pong echoes. Key: A minor.
  */
-internal class NeonRainVoice(sr: Float) : ThemeVoice(sr) {
+internal class NeonRainVoice(sr: Float) : StyleVoice(sr) {
     private val a2 = 45; private val f2 = 41; private val a3 = 57; private val e4 = 64; private val a4 = 69
     private val c5 = 72; private val e5 = 76; private val g5 = 79; private val a5 = 81; private val c6 = 84
     private val e6 = 88; private val a6 = 93

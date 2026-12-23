@@ -1,88 +1,60 @@
 package dev.clockform.clock.ui
 
+import android.icu.text.MeasureFormat
+import android.icu.util.Measure
+import android.icu.util.MeasureUnit
+import android.text.format.DateFormat
+import java.text.SimpleDateFormat
 import java.time.DayOfWeek
+import java.time.format.TextStyle
+import java.util.Calendar
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
+import kotlin.math.abs
 
-/** Text formatting for the overlay (the GL engine formats the hero numerals itself). */
+/** Times and lengths in words and figures, the way the phone's language writes them. */
 object Format {
-    /** "07:05" or "7:05" with the AM/PM marker returned separately ("" in 24-hour). */
-    fun clock(hour: Int, minute: Int, is24h: Boolean): Pair<String, String> =
-        if (is24h) "%02d:%02d".format(hour, minute) to ""
-        else {
-            val h = if (hour % 12 == 0) 12 else hour % 12
-            "%d:%02d".format(h, minute) to if (hour < 12) "AM" else "PM"
-        }
+    /** "7:05" and "AM", or "07:05" and "". */
+    fun clock(hour: Int, minute: Int, h24: Boolean): Pair<String, String> =
+        if (h24) "%02d:%02d".format(hour, minute) to "" else "%d:%02d".format(if (hour % 12 == 0) 12 else hour % 12, minute) to java.text.DateFormatSymbols.getInstance().amPmStrings[if (hour < 12) 0 else 1]
 
-    /** Stopwatch: "mm:ss.cc", or "h:mm:ss.cc" past the hour. */
-    fun stopwatch(ms: Long): String {
-        val t = ms.coerceAtLeast(0L)
-        val cs = (t / 10) % 100
-        val s = (t / 1000) % 60
-        val m = (t / 60_000) % 60
-        val h = t / 3_600_000
-        return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, s, cs) else "%02d:%02d.%02d".format(m, s, cs)
-    }
+    fun clockAt(ms: Long, h24: Boolean, zone: TimeZone = TimeZone.getDefault()): Pair<String, String> { val c = Calendar.getInstance(zone).apply { timeInMillis = ms }; return clock(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), h24) }
+    fun clockText(ms: Long, h24: Boolean, zone: TimeZone = TimeZone.getDefault()): String = clockAt(ms, h24, zone).let { if (it.second.isEmpty()) it.first else "${it.first} ${it.second}" }
 
-    /** Countdown text, rounded up to the second: "4:59", "1:02:03". */
-    fun countdown(ms: Long): String {
-        val t = ((ms.coerceAtLeast(0L) + 999L) / 1000L)
-        val h = t / 3600
-        val m = (t % 3600) / 60
-        val s = t % 60
-        return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s)
+    /** "4:59", "1:02:03"; rounded up, as countdowns read. */
+    fun countdown(ms: Long): String { val t = (ms.coerceAtLeast(0L) + 999L) / 1000L; val h = t / 3600; val m = t / 60 % 60; val s = t % 60; return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s) }
+
+    /** "02:07.45", "1:02:07.45". */
+    fun split(ms: Long): String { val t = ms.coerceAtLeast(0L); val h = t / 3_600_000; val m = t / 60_000 % 60; val s = t / 1000 % 60; val c = t / 10 % 100; return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, s, c) else "%02d:%02d.%02d".format(m, s, c) }
+
+    fun delta(ms: Long): String { val a = abs(ms); return (if (ms < 0) "\u2212" else "+") + if (a < 60_000) "%d.%02d".format(a / 1000, a / 10 % 100) else "%d:%02d".format(a / 60_000, a / 1000 % 60) }
+
+    /** "45 s", "5 min", "1 h 30 min". */
+    fun length(ms: Long, l: Locale = Locale.getDefault()): String {
+        val t = ms / 1000L; val parts = ArrayList<Measure>(3)
+        if (t >= 3600) parts.add(Measure(t / 3600, MeasureUnit.HOUR))
+        if (t / 60 % 60 > 0) parts.add(Measure(t / 60 % 60, MeasureUnit.MINUTE))
+        if (t % 60 > 0 || parts.isEmpty()) parts.add(Measure(t % 60, MeasureUnit.SECOND))
+        return MeasureFormat.getInstance(l, MeasureFormat.FormatWidth.SHORT).formatMeasures(*parts.toTypedArray())
     }
 
-    /** Signed lap delta: "+0.42", "−1.07", "+1:02.3". */
-    fun delta(ms: Long): String {
-        val sign = if (ms < 0) "\u2212" else "+"
-        val a = kotlin.math.abs(ms)
-        return if (a < 60_000) "%s%d.%02d".format(sign, a / 1000, (a / 10) % 100)
-        else "%s%d:%02d.%d".format(sign, a / 60_000, (a / 1000) % 60, (a / 100) % 10)
+    /** "7h 20m". */
+    fun span(ms: Long, l: Locale = Locale.getDefault()): String {
+        val min = ((ms + 59_999L) / 60_000L).coerceAtLeast(1L); val parts = ArrayList<Measure>(3)
+        if (min >= 1440) parts.add(Measure(min / 1440, MeasureUnit.DAY))
+        if (min % 1440 / 60 > 0) parts.add(Measure(min % 1440 / 60, MeasureUnit.HOUR))
+        if (min < 1440 && min % 60 > 0) parts.add(Measure(min % 60, MeasureUnit.MINUTE))
+        return MeasureFormat.getInstance(l, MeasureFormat.FormatWidth.NARROW).formatMeasures(*parts.toTypedArray())
     }
 
-    /** Short duration words for presets and captions: "45 s", "5 min", "1 h 30". */
-    fun duration(ms: Long): String {
-        val s = (ms / 1000).toInt()
-        return when {
-            s < 60 -> "$s s"
-            s < 3600 -> if (s % 60 == 0) "${s / 60} min" else "%d:%02d".format(s / 60, s % 60)
-            else -> {
-                val h = s / 3600
-                val m = (s % 3600) / 60
-                if (m == 0) "$h h" else "$h h %02d".format(m)
-            }
-        }
-    }
+    /** One letter per day, Monday first like the days of an alarm. */
+    val letters: List<String> get() = DayOfWeek.entries.map { it.getDisplayName(TextStyle.NARROW_STANDALONE, Locale.getDefault()) }
+    val names: List<String> get() = DayOfWeek.entries.map { it.getDisplayName(TextStyle.SHORT_STANDALONE, Locale.getDefault()) }
 
-    /** "in 7 h 12 min", "in 45 min", "in under a minute". */
-    fun until(ms: Long): String {
-        val min = ((ms + 59_999) / 60_000).toInt()
-        return when {
-            ms < 60_000 -> "in under a minute"
-            min < 60 -> "in $min min"
-            min < 24 * 60 -> if (min % 60 == 0) "in ${min / 60} h" else "in ${min / 60} h ${min % 60} min"
-            else -> {
-                val d = min / (24 * 60)
-                val h = (min % (24 * 60)) / 60
-                if (h == 0) "in $d d" else "in $d d $h h"
-            }
-        }
-    }
+    fun weekday(ms: Long): String = SimpleDateFormat("EEE", Locale.getDefault()).format(Date(ms))
+    fun date(ms: Long, zone: TimeZone = TimeZone.getDefault()): String { val l = Locale.getDefault(); return SimpleDateFormat(DateFormat.getBestDateTimePattern(l, "EEEMMMd"), l).apply { timeZone = zone }.format(Date(ms)) }
 
-    /** Narrow day letters, Monday first (matching the Alarm.days bitmask). */
-    val dayLetters: List<String> by lazy {
-        DayOfWeek.entries.map { it.getDisplayName(java.time.format.TextStyle.NARROW, Locale.getDefault()) }
-    }
-    val dayNames: List<String> by lazy {
-        DayOfWeek.entries.map { it.getDisplayName(java.time.format.TextStyle.SHORT, Locale.getDefault()) }
-    }
-
-    /** "Once", "Every day", "Weekdays", "Weekends", or "Mon Wed Fri". */
-    fun days(mask: Int): String = when (mask and 0x7F) {
-        0 -> "Once"
-        0x7F -> "Every day"
-        0x1F -> "Weekdays"
-        0x60 -> "Weekends"
-        else -> (0 until 7).filter { mask and (1 shl it) != 0 }.joinToString(" ") { dayNames[it] }
-    }
+    /** Whole days between today and [ms], 0 = today. */
+    fun daysAhead(ms: Long, now: Long = System.currentTimeMillis()): Int { val z = TimeZone.getDefault(); return (Math.floorDiv(ms + z.getOffset(ms), 86_400_000L) - Math.floorDiv(now + z.getOffset(now), 86_400_000L)).toInt() }
 }

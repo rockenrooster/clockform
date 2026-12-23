@@ -3,8 +3,8 @@ package dev.clockform.clock.alarm
 import android.content.Intent
 import android.os.Bundle
 import android.os.SystemClock
+import android.util.Log
 import android.view.KeyEvent
-import android.view.View
 import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.view.WindowManager
@@ -21,53 +21,49 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.viewinterop.AndroidView
-import dev.clockform.clock.audio.Feedback
-import dev.clockform.clock.core.BurstKind
+import dev.clockform.clock.audio.Sound
 import dev.clockform.clock.core.Cue
 import dev.clockform.clock.core.Mode
-import dev.clockform.clock.core.SceneBus
-import dev.clockform.clock.core.SceneEvent
+import dev.clockform.clock.core.Pulse
+import dev.clockform.clock.core.SceneState
 import dev.clockform.clock.core.SettingsStore
-import dev.clockform.clock.render.SceneViews
-import dev.clockform.clock.render.DisplayRate
-import dev.clockform.clock.theme.Themes
+import dev.clockform.clock.dev.DevReceiver
+import dev.clockform.clock.engine.Refresh
+import dev.clockform.clock.engine.WorldHost
+import dev.clockform.clock.haptics.Haptics
+import dev.clockform.clock.styles.Styles
+import dev.clockform.clock.ui.Fx
+import dev.clockform.clock.ui.RingScreen
+import dev.clockform.clock.ui.Ui
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.delay
 
 /**
- * The cinematic wake-up, over the lock screen (it stays over the keyguard; it never asks to dismiss it).
- * Hosts the full scene with the ring overlay on top. It only presents and forwards decisions: the sound, the
- * timeouts and the state all live in [RingService], so nothing breaks if this never shows or is killed.
- * Direct-boot aware: only device-protected state is touched.
+ * The wake-up, over the lock screen (it never asks to unlock). It only shows and passes on decisions: sound, timeouts
+ * and state live in [RingService], so nothing is lost if this never appears or is killed. Direct-boot aware: only
+ * device-protected storage is touched.
  */
 class RingActivity : ComponentActivity() {
-
     companion object {
-        /** True from a successful onCreate until onDestroy (main thread): the ring screen exists. */
-        @Volatile internal var active = false
-            private set
-
-        /** True between onStart and onStop: the ring screen is what the user sees. */
-        @Volatile internal var visible = false
-            private set
+        /** Opened to do the wake-up task (from the notification). */
+        const val EXTRA_TASK = "dev.clockform.clock.alarm.extra.TASK"
+        /** True from a successful onCreate until onDestroy: the ring screen exists. */
+        @Volatile internal var active = false; private set
+        /** True between onStart and onStop: it is what the user sees. */
+        @Volatile internal var visible = false; private set
+        private const val MORNING = 6.6f
     }
 
-    /** What the user chose, kept while the scene's burst plays out before finishing. */
-    private data class Exit(val action: RingAction, val token: Long)
-
-    private var surface: View? = null
-    private var exit by mutableStateOf<Exit?>(null)
-    private var savedMode: Mode = Mode.CLOCK
-    private var savedInsetTop = 0f
-    private var savedInsetBottom = 0f
-    private var savedInsetLeft = 0f
-    private var savedInsetRight = 0f
-    private var savedVeil = 0f
-    private var sceneTaken = false
-    /** uptimeMillis until which a just-started ring service may still be on its way (fallback path). */
-    private var startGraceUntil = 0L
+    private var world: WorldHost? = null
+    private lateinit var scene: SceneState
+    private lateinit var ui: Ui
+    /** The ring that has been answered; the scene plays its goodbye before the screen goes. */
+    private var answered by mutableStateOf<Long?>(null)
+    private var taskFirst by mutableStateOf(false)
+    /** uptimeMillis until which a ring service started from here may still be on its way. */
+    private var graceUntil = 0L
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,223 +71,116 @@ class RingActivity : ComponentActivity() {
         setTurnScreenOn(true)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         window.setDecorFitsSystemWindows(false)
-        hideSystemBars()
-
+        hideBars()
+        SettingsStore.init(this)
         AlarmRepository.init(this)
-        val fallback = hasRingExtras(intent)
+        val fallback = intent?.hasExtra(RingService.EXTRA_KIND) == true
         startFromFallback(intent)
-        if (RingState.session.value == null && !fallback) {
-            finish()
-            return
-        }
-
-        savedMode = SceneBus.mode
-        savedInsetTop = SceneBus.insetTopPx
-        savedInsetBottom = SceneBus.insetBottomPx
-        savedInsetLeft = SceneBus.insetLeftPx
-        savedInsetRight = SceneBus.insetRightPx
-        savedVeil = SceneBus.veil
-        sceneTaken = true
+        val s = RingState.session.value
+        if (s == null && !fallback) { finish(); return }
+        taskFirst = intent?.getBooleanExtra(EXTRA_TASK, false) == true
         active = true
-        // The wake-up owns the whole scene: no veil from an open panel, no half-finished mode drag, no side insets
-        // until the overlay reports its own.
-        SceneBus.veil = 0f
-        SceneBus.modeDrag = Float.NaN
-        SceneBus.insetLeftPx = 0f
-        SceneBus.insetRightPx = 0f
-        DisplayRate.apply(this)
-
-        // Decisions are made with the gesture (or volume keys / notification), never by backing out.
+        val style = s?.style ?: SettingsStore.value.style
+        val set = SettingsStore.value
+        scene = SceneState(style).apply { quality = set.quality; motion = set.motion; showSeconds = false }
+        // A ringing world has its own morning, whatever the hour.
+        ui = Ui(Styles.of(style), MORNING).apply { motion = set.motion }
+        Sound.init(this, style); Sound.setStyle(style); Haptics.init(this)
+        Refresh.apply(this, set.fpsCap)
+        // Decisions are made with the controls, the volume keys or the notification, never by backing out.
         onBackPressedDispatcher.addCallback(this) { }
-
-        val view = SceneViews.create(this)
-        surface = view
-        setContent { RingScreen(view) }
+        val w = WorldHost.of(this, scene).also { world = it }
+        setContent { Screen(w) }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        if (intent.getBooleanExtra(EXTRA_TASK, false)) taskFirst = true
         startFromFallback(intent)
     }
 
-    override fun onStart() {
-        super.onStart()
-        visible = true
-        RingService.instance?.onRingScreenVisible(true)
-    }
-
-    override fun onStop() {
-        visible = false
-        RingService.instance?.onRingScreenVisible(false)
-        super.onStop()
-    }
-
-    override fun onResume() {
-        super.onResume()
-        hideSystemBars()
-        SceneViews.resume(surface)
-    }
-
-    override fun onPause() {
-        SceneViews.pause(surface)
-        super.onPause()
-    }
-
+    override fun onStart() { super.onStart(); world?.resume(); visible = true; RingService.instance?.onRingScreenVisible(true) }
+    override fun onStop() { visible = false; RingService.instance?.onRingScreenVisible(false); world?.pause(); super.onStop() }
+    override fun onResume() { super.onResume(); hideBars(); if (::scene.isInitialized) { Fx.scene = scene; DevReceiver.scene = WeakReference(scene); DevReceiver.activity = WeakReference(this) } }
     override fun onDestroy() {
-        active = false // singleInstance: there is never a second ring screen alive
-        restoreScene()
+        active = false // singleInstance: there is never a second one
+        world?.destroy()
+        if (Fx.scene === (if (::scene.isInitialized) scene else null)) Fx.scene = null
         super.onDestroy()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideSystemBars()
     }
 
     /** Volume keys: snooze an alarm, stop a timer (the gentler reflex for each). */
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
-        when (event.keyCode) {
-            KeyEvent.KEYCODE_VOLUME_UP, KeyEvent.KEYCODE_VOLUME_DOWN, KeyEvent.KEYCODE_VOLUME_MUTE -> {
-                if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) {
-                    val s = RingState.session.value
-                    if (s != null) commit(if (s.kind == RingKind.TIMER) RingAction.DISMISS else RingAction.SNOOZE)
-                }
-                return true
-            }
-        }
-        return super.dispatchKeyEvent(event)
+        if (event.keyCode != KeyEvent.KEYCODE_VOLUME_UP && event.keyCode != KeyEvent.KEYCODE_VOLUME_DOWN && event.keyCode != KeyEvent.KEYCODE_VOLUME_MUTE) return super.dispatchKeyEvent(event)
+        if (event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) when (RingState.session.value?.kind) { RingKind.TIMER -> stop(); RingKind.ALARM -> snooze(); else -> Unit }
+        return true
     }
 
     @Composable
-    private fun RingScreen(view: View) {
+    private fun Screen(w: WorldHost) {
         val session by RingState.session.collectAsState()
-        // The session on stage: stays after it ends so the overlay can fade out over the burst.
+        // The one on stage stays until its controls have faded.
         var shown by remember { mutableStateOf(RingState.session.value) }
-        val settings by SettingsStore.state.collectAsState()
-
-        LaunchedEffect(session?.token) {
+        LaunchedEffect(session?.token, session?.kind) {
             val s = session ?: return@LaunchedEffect
             shown = s
-            if (exit != null && exit?.token != s.token) exit = null // a queued ring took the stage
-            SceneBus.mode = if (s.kind == RingKind.TIMER) Mode.TIMER else Mode.CLOCK
-            SceneBus.theme = s.theme
-        }
-
-        // The awakening follows the voice, frame by frame.
-        LaunchedEffect(Unit) {
-            while (true) {
-                withFrameNanos { }
-                if (exit == null && RingState.session.value != null) {
-                    SceneBus.ringing = RingState.level.coerceAtLeast(0.002f)
-                }
+            if (answered != null && answered != s.token) answered = null // the next in line took the stage
+            if (s.style != scene.style) { scene.style = s.style; Sound.setStyle(s.style); ui.become(Styles.of(s.style), MORNING) }
+            scene.mode = if (s.kind == RingKind.TIMER) Mode.TIMER else Mode.CLOCK
+            scene.ringingMinute = if (s.kind == RingKind.ALARM) s.minuteOfDay else -1
+            // The world brightens with the voice, or with the morning before it.
+            while (RingState.session.value?.token == s.token && answered == null) {
+                if (s.kind == RingKind.DAWN) { val now = System.currentTimeMillis(); scene.dawn = ((now - s.fromWall).toFloat() / (s.untilWall - s.fromWall).coerceAtLeast(1L)).coerceIn(0.02f, 1f); scene.ringing = 0f; brightness(0.05f + 0.95f * scene.dawn * scene.dawn) }
+                else { scene.ringing = RingState.level.coerceAtLeast(0.03f); scene.dawn = 0f; brightness(-1f) }
+                delay(50)
             }
         }
-
-        // Leave when nothing rings any more: after the burst if the user chose, quickly if it ended elsewhere.
-        LaunchedEffect(session == null, exit) {
-            if (session == null) {
-                val serviceGrace = (startGraceUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L)
-                delay(if (exit != null) 1100L else 400L + serviceGrace)
-                if (RingState.session.value == null) finishRing()
-            }
+        // Leave when nothing rings any more: after the goodbye if someone answered, soon if it ended elsewhere.
+        LaunchedEffect(session == null, answered) {
+            if (session != null) return@LaunchedEffect
+            scene.ringing = 0f; scene.dawn = 0f; scene.ringingMinute = -1
+            delay(if (answered != null) 1500L else 400L + (graceUntil - SystemClock.uptimeMillis()).coerceAtLeast(0L))
+            if (RingState.session.value == null) finish()
         }
-
         Box(Modifier.fillMaxSize()) {
-            AndroidView(factory = { view }, modifier = Modifier.fillMaxSize())
+            AndroidView({ w.view }, Modifier.fillMaxSize())
             val s = shown
-            if (s != null) key(s.token) {
-                RingOverlay(
-                    session = s,
-                    palette = Themes.spec(s.theme).ui,
-                    fontFamily = Themes.spec(s.theme).font.family,
-                    motion = settings.motion,
-                    visible = exit == null && session != null,
-                    onInsets = ::applyInsets,
-                    onCommit = ::commit,
-                )
-            }
+            if (s != null) key(s.token) { RingScreen(ui, scene, session?.takeIf { it.token == s.token } ?: s, answered != null || session == null, taskFirst, ::snooze, ::stop) }
         }
     }
 
-    private fun commit(action: RingAction) {
+    private fun brightness(v: Float) { val p = window.attributes; if (p.screenBrightness != v) { p.screenBrightness = v; window.attributes = p } }
+
+    private fun stop() {
         val s = RingState.session.value ?: return
-        if (exit != null) return
-        exit = Exit(action, s.token)
-        SceneBus.ringing = 0f
-        val timer = s.kind == RingKind.TIMER
-        when (action) {
-            RingAction.DISMISS -> {
-                Feedback.cue(Cue.ALARM_DISMISS)
-                SceneBus.post(SceneEvent.Burst(BurstKind.ALARM_DISMISS))
-                RingState.dismiss()
-            }
-            RingAction.SNOOZE -> {
-                if (timer) {
-                    Feedback.cue(Cue.TIMER_SET)
-                    SceneBus.post(SceneEvent.Burst(BurstKind.TIMER_SET, strength = 0.7f))
-                } else {
-                    Feedback.cue(Cue.ALARM_SNOOZE)
-                    SceneBus.post(SceneEvent.Burst(BurstKind.STOP, strength = 0.6f))
-                }
-                RingState.snooze()
-            }
-        }
+        if (answered != null) return
+        // A volume key or an old tap cannot replace the task; only the task itself ends here with the answer.
+        answered = s.token
+        scene.ringing = 0f; brightness(-1f)
+        Fx.moment(if (s.kind == RingKind.TIMER) Cue.RESET else Cue.ALARM_DISMISS, Pulse.ALARM_DISMISS)
+        RingState.dismiss()
     }
 
-    private fun finishRing() {
-        restoreScene()
-        finish()
+    private fun snooze() {
+        val s = RingState.session.value ?: return
+        if (answered != null || s.kind == RingKind.DAWN) return
+        answered = s.token
+        scene.ringing = 0f
+        if (s.kind == RingKind.TIMER) Fx.moment(Cue.TIMER_SET, Pulse.TIMER_SET, strength = 0.7f) else Fx.moment(Cue.ALARM_SNOOZE, Pulse.STOP, strength = 0.6f)
+        RingState.snooze()
     }
 
-    private fun restoreScene() {
-        if (!sceneTaken) return
-        sceneTaken = false
-        SceneBus.mode = savedMode
-        SceneBus.theme = SettingsStore.value.theme
-        SceneBus.insetTopPx = savedInsetTop
-        SceneBus.insetBottomPx = savedInsetBottom
-        SceneBus.insetLeftPx = savedInsetLeft
-        SceneBus.insetRightPx = savedInsetRight
-        SceneBus.veil = savedVeil
-        SceneBus.modeDrag = Float.NaN
-        // Only the service may keep the scene ringing (it still rings if this screen was closed some other way).
-        if (RingState.session.value == null) {
-            SceneBus.ringing = 0f
-            SceneBus.ringingMinuteOfDay = -1
-        }
-    }
-
-    /** Where the overlay's controls sit; ignored once the scene has been handed back (late layout passes). */
-    private fun applyInsets(insets: RingInsets) {
-        if (!sceneTaken) return
-        SceneBus.insetTopPx = insets.top
-        SceneBus.insetBottomPx = insets.bottom
-        SceneBus.insetLeftPx = 0f
-        SceneBus.insetRightPx = insets.right
-    }
-
-    /** Fallback path: the receiver could not start the service, so this (visible) activity starts it. */
+    /** The receiver could not start the service from the background: this activity, being visible, can. */
     private fun startFromFallback(intent: Intent?) {
-        if (intent == null || !hasRingExtras(intent) || RingState.session.value != null) return
+        if (intent?.hasExtra(RingService.EXTRA_KIND) != true || RingState.session.value != null) return
         val start = Intent(this, RingService::class.java).setAction(RingService.ACTION_RING)
         intent.extras?.let { start.putExtras(it) }
-        try {
-            startForegroundService(start)
-            startGraceUntil = SystemClock.uptimeMillis() + 3_000L
-        } catch (e: Exception) {
-            android.util.Log.e(TAG, "could not start the ring service from the ring screen", e)
-        }
-        // Consume the extras so a later re-delivery of this intent cannot ring again.
-        intent.removeExtra(RingService.EXTRA_KIND)
+        try { startForegroundService(start); graceUntil = SystemClock.uptimeMillis() + 3_000L } catch (e: Exception) { Log.e(TAG, "could not start the ring service from the ring screen", e) }
+        intent.removeExtra(RingService.EXTRA_KIND) // a re-delivery of this intent must not ring again
     }
 
-    private fun hasRingExtras(intent: Intent?): Boolean = intent?.hasExtra(RingService.EXTRA_KIND) == true
-
-    private fun hideSystemBars() {
-        window.decorView.windowInsetsController?.let {
-            it.hide(WindowInsets.Type.systemBars())
-            it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        }
+    private fun hideBars() {
+        window.decorView.windowInsetsController?.let { it.hide(WindowInsets.Type.systemBars()); it.systemBarsBehavior = WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE }
     }
 }

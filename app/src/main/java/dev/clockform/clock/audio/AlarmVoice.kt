@@ -50,6 +50,10 @@ class AlarmVoice private constructor(
         }
     }
 
+    /** Softer while the sleeper works at the wake-up task; the build-up goes on underneath. */
+    @Volatile var hush = false
+    private var hushed = 1f
+
     fun stop() {
         stopRequested = true
     }
@@ -121,9 +125,10 @@ class AlarmVoice private constructor(
                 leadGain = if (leadTarget > leadGain) min(leadTarget, leadGain + dt / 1.2f) else max(leadTarget, leadGain - dt / 0.6f)
                 if (stopFade >= 0f && !isPreview) leadGain = lead0 // the stop fade handles the exit
                 val leadStep = (leadGain - lead0) / block
+                val hush0 = hushed; hushed += (if (hush) 0.22f else 1f).minus(hushed).coerceIn(-dt / 0.8f, dt / 1.6f); val hushStep = (hushed - hush0) / block
                 for (i in 0 until block) {
                     val t = elapsedSec + i.toFloat() / sr
-                    var g = previewGain * (lead0 + leadStep * i)
+                    var g = if (Sound.mute) 0f else previewGain * (lead0 + leadStep * i) * (hush0 + hushStep * i)
                     if (isPreview) g *= min(1f, t / 0.35f)
                     if (stopFade >= 0f) g *= max(0f, (stopFade - i.toFloat() / sr) / fadeOutSec)
                     outF[2 * i] = l[i] * g
@@ -215,7 +220,7 @@ class AlarmVoice private constructor(
 
     internal companion object {
         /** A short preview (on the alarm stream) that starts already developed and fades out by itself. */
-        fun preview(context: Context, tone: AlarmTone, seconds: Float = 8f, gain: Float = 0.6f): AlarmVoice =
+        fun preview(context: Context, tone: AlarmTone, seconds: Float = 10f, gain: Float = 0.6f): AlarmVoice =
             AlarmVoice(context, tone, 60, seconds, gain)
     }
 }

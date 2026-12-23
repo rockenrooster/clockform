@@ -6,7 +6,7 @@ import dev.clockform.clock.core.Cue
  * PRISM — sunlit marble and cut crystal. Crystal pings, bowed-glass swells, glass harmonics and spectral
  * arpeggios that fan out like light through a prism, in a bright airy hall. Key: B major (pentatonic colours).
  */
-internal class PrismVoice(sr: Float) : ThemeVoice(sr) {
+internal class PrismVoice(sr: Float) : StyleVoice(sr) {
     private val b4 = 71; private val fs5 = 78; private val b5 = 83; private val cs6 = 85; private val ds6 = 87
     private val fs6 = 90; private val gs6 = 92; private val b6 = 95; private val cs7 = 97; private val ds7 = 99
     private val fs7 = 102

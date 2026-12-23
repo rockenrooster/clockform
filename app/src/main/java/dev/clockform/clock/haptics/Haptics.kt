@@ -13,6 +13,7 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import dev.clockform.clock.core.Cue
 import dev.clockform.clock.core.SettingsStore
+import dev.clockform.clock.core.StyleId
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.max
 
@@ -24,6 +25,8 @@ import kotlin.math.max
  */
 object Haptics {
     private val initialized = AtomicBoolean(false)
+    /** The world being touched (set along with its sound). */
+    @Volatile var style = StyleId.NEBULA
     @Volatile private var vibrator: Vibrator? = null
     @Volatile private var handler: Handler? = null
     @Volatile private var supported = BooleanArray(9)
@@ -79,7 +82,7 @@ object Haptics {
         try {
             val strength = SettingsStore.value.haptics.coerceIn(0f, 1f) * intensity.coerceIn(0f, 1.2f)
             if (strength <= 0.01f) return
-            val hits = HapticPatterns.of(cue)
+            val hits = HapticPatterns.of(cue, style)
             if (hits.isEmpty()) return
             val h = handler ?: return
             val r = Runnable { perform(hits, strength) }
@@ -261,6 +264,7 @@ object Haptics {
 
     private fun vibrate(v: Vibrator, effect: VibrationEffect, alarm: Boolean) {
         try {
+            if (dev.clockform.clock.audio.Sound.mute) return
             if (Build.VERSION.SDK_INT >= 33) {
                 v.vibrate(effect, VibrationAttributes.createForUsage(if (alarm) VibrationAttributes.USAGE_ALARM else VibrationAttributes.USAGE_TOUCH))
             } else {

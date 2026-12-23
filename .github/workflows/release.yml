@@ -1,5 +1,5 @@
 # The release APK on GitHub (Skyform's pipeline, itself Trueform's). Every push to main (and a run by hand) checks the
-# theme shaders, runs the unit tests, builds the signed release and publishes it as a GitHub release: tag
+# shaders of all worlds, runs the unit tests, builds the signed release and publishes it as a GitHub release: tag
 # build-<commit count>, the APK as clockform.apk (so releases/latest/download/clockform.apk is always the newest), its
 # SHA-256 and R8's mapping. Without the signing secrets (scripts\release-key.ps1) nothing is published: the in-app
 # updater cannot install an APK signed with another key, so such a build only stays with the run for a week.
@@ -33,36 +33,12 @@ jobs:
         with:
           fetch-depth: 0
 
-      # scripts\check-shaders.ps1 on Linux: each theme shader assembled as the engine does (prelude + common.glsl +
-      # theme) at every QUALITY, validated with glslangValidator.
-      - name: Theme shaders (glslangValidator, all 4 QUALITY levels)
+      # Every shader of every world, assembled exactly as the engine does, at every quality.
+      - name: Shaders (glslangValidator, all worlds, all 4 QUALITY levels)
         run: |
           sudo apt-get update -qq > /dev/null
           sudo apt-get install -y -qq --no-install-recommends glslang-tools > /dev/null
-          shaders=app/src/main/assets/shaders
-          tmp="$RUNNER_TEMP/shaders"
-          mkdir -p "$tmp"
-          failed=0
-          for t in "$shaders"/themes/*.frag; do
-            name=$(basename "$t" .frag)
-            for q in 0 1 2 3; do
-              out="$tmp/$name-q$q.frag"
-              {
-                printf '#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\n#define QUALITY %d\n' "$q"
-                cat "$shaders/common.glsl"
-                printf '\n'
-                cat "$t"
-              } > "$out"
-              if glslangValidator -S frag "$out" > "$tmp/log.txt" 2>&1; then
-                echo "[ok] $name.frag QUALITY=$q"
-              else
-                echo "::error file=$t::$name.frag does not compile at QUALITY=$q"
-                cat "$tmp/log.txt"
-                failed=1
-              fi
-            done
-          done
-          exit $failed
+          python3 scripts/check-shaders.py
 
       - name: JDK 17
         uses: actions/setup-java@v6
@@ -121,13 +97,14 @@ jobs:
           {
             echo "ClockForm $version, build $count: commit \`$short\`, built $(date -u '+%Y-%m-%d %H:%M') UTC."
             echo
-            echo "**Install:** on the phone, download \`clockform.apk\` and open it (Android asks once to allow installs from the browser). Android 12 or later. Installed copies update themselves from the app (Settings, Updates)."
+            echo "**Install:** on the phone, download \`clockform.apk\` and open it (Android asks once to allow installs from the browser). Android 11 or later. Installed copies update themselves from the app (Settings, Updates)."
             echo
             echo "**Signing certificate SHA-256:** \`$digest\`"
             echo
             if [ -n "$prev" ] && git merge-base --is-ancestor "$prev" HEAD; then
               echo "**Changes since $prev:**"
-              git log --no-merges --format='- %s (%h)' -n 40 "$prev..HEAD"
+              # The subject and the list below it; the trailers are nobody's news.
+              git log --no-merges --format='- %s (%h)%n%b' -n 40 "$prev..HEAD" | grep -vE '^[A-Z][A-Za-z-]+: ' | cat -s
             else
               echo "**Latest changes:**"
               git log --no-merges --format='- %s (%h)' -n 15

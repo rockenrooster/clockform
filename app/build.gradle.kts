@@ -22,10 +22,13 @@ android {
         minSdk = 30
         targetSdk = 36
         versionCode = if (buildNumber > 0) buildNumber else 1
-        versionName = "1.0.0"
+        versionName = "2.0.0"
         buildConfigField("int", "BUILD_NUMBER", "$buildNumber")
         buildConfigField("String", "COMMIT", "\"$buildCommit\"")
         buildConfigField("String", "REPO", "\"rockenrooster/clockform\"")
+        // Remote control and shader hot reload (dev/DevReceiver): debug and staging builds only.
+        buildConfigField("boolean", "DEV", "false")
+        manifestPlaceholders["devTools"] = "false"
     }
 
     signingConfigs {
@@ -43,6 +46,8 @@ android {
         debug {
             applicationIdSuffix = ".debug"
             versionNameSuffix = "-debug"
+            buildConfigField("boolean", "DEV", "true")
+            manifestPlaceholders["devTools"] = "true"
         }
         release {
             isMinifyEnabled = true
@@ -57,6 +62,8 @@ android {
             versionNameSuffix = "-staging"
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += listOf("release")
+            buildConfigField("boolean", "DEV", "true")
+            manifestPlaceholders["devTools"] = "true"
         }
     }
 

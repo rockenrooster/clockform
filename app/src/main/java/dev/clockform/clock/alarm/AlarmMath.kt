@@ -23,6 +23,16 @@ object AlarmMath {
     /** How late an alarm may still ring (delivery lag, reboot jitter). Later than this it is missed, never rung late. */
     const val RING_GRACE_MS = 60_000L
 
+    /**
+     * How late a delivery by AlarmManager may be and still ring: with exact alarms revoked (Android 12) Android batches
+     * them, and a late alarm is far better than none. The same goes for what was due while the phone was off or starting
+     * ([graceAfterStart]); after a clock change [RING_GRACE_MS] applies.
+     */
+    const val LATE_GRACE_MS = 15 * 60_000L
+
+    /** For so long after the phone has started, apps may still be waiting for their turn. */
+    const val STARTING_MS = 4 * 60_000L
+
     /** A trigger this close in the future counts as due now (AlarmManager may deliver a little early). */
     const val EARLY_TOLERANCE_MS = 2_000L
 
@@ -51,7 +61,7 @@ object AlarmMath {
 
     /** The next time [alarm] should ring (ignores [Alarm.enabled]); a pending snooze wins if it is earlier. */
     fun nextTrigger(alarm: Alarm, nowMs: Long, zone: ZoneId): Long {
-        val regular = nextOccurrence(alarm.hour, alarm.minute, alarm.days, nowMs, zone)
+        val regular = nextOccurrence(alarm.hour, alarm.minute, alarm.days, maxOf(nowMs, alarm.skipUntil), zone)
         return if (alarm.snoozeUntil > nowMs) minOf(alarm.snoozeUntil, regular) else regular
     }
 
@@ -76,6 +86,13 @@ object AlarmMath {
         nowMs - triggerMs <= graceMs -> Due.RING
         else -> Due.MISSED
     }
+
+    /**
+     * How late a trigger found at start-up may ring. A phone that restarts at seven still has to wake its owner at two
+     * minutes past; an old trigger found hours after the start (a clock put forward, a stopped app) must not go off.
+     * [upMs]: time since the phone was started.
+     */
+    fun graceAfterStart(triggerMs: Long, nowMs: Long, upMs: Long): Long = if (triggerMs < nowMs - upMs + STARTING_MS) LATE_GRACE_MS else RING_GRACE_MS
 
     /** Minutes since local midnight of [ms] in [zone]. */
     fun minuteOfDay(ms: Long, zone: ZoneId): Int {

@@ -13,6 +13,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
     companion object {
         const val ACTION_FIRE_ALARM = "dev.clockform.clock.alarm.action.FIRE_ALARM"
+        const val ACTION_FIRE_DAWN = "dev.clockform.clock.alarm.action.FIRE_DAWN"
         const val ACTION_FIRE_TIMER = "dev.clockform.clock.alarm.action.FIRE_TIMER"
         const val ACTION_RING_DISMISS = "dev.clockform.clock.alarm.action.RING_DISMISS"
         /** Alarm: snooze. Timer: +1 minute. */
@@ -35,12 +36,14 @@ class AlarmReceiver : BroadcastReceiver() {
         AlarmRepository.init(context)
         when (intent.action) {
             ACTION_FIRE_ALARM -> AlarmRepository.onAlarmFired(context)
+            ACTION_FIRE_DAWN -> AlarmRepository.onDawnFired(context)
             ACTION_FIRE_TIMER -> TimerController.onFired(context)
 
             ACTION_RING_DISMISS -> {
                 val svc = RingService.instance
                 if (svc != null) {
-                    svc.dismiss()
+                    // With a wake-up task the notification only leads to it.
+                    if (svc.needsTask) svc.openScreen() else svc.dismiss()
                 } else {
                     // The ring service never started (fallback notification): settle the state directly.
                     if (kindOf(intent) == RingKind.TIMER) TimerController.dismissRung(idsOf(intent))
@@ -54,9 +57,12 @@ class AlarmReceiver : BroadcastReceiver() {
                 } else {
                     when (kindOf(intent)) {
                         RingKind.TIMER -> TimerController.restartRung(idsOf(intent), 60_000L)
-                        RingKind.ALARM ->
-                            AlarmRepository.snooze(idsOf(intent), System.currentTimeMillis() + RingService.SNOOZE_MINUTES * 60_000L)
-                        null -> Unit
+                        RingKind.ALARM -> {
+                            val ids = idsOf(intent)
+                            val minutes = ids.firstNotNullOfOrNull { AlarmRepository.get(it)?.snoozeMinutes } ?: 9
+                            AlarmRepository.snooze(ids, System.currentTimeMillis() + minutes * 60_000L)
+                        }
+                        else -> Unit
                     }
                     Notifications.cancelRing(context)
                 }

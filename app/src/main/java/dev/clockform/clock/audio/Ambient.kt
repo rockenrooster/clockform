@@ -1,6 +1,6 @@
 package dev.clockform.clock.audio
 
-import dev.clockform.clock.core.ThemeId
+import dev.clockform.clock.core.StyleId
 import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
@@ -10,10 +10,11 @@ import kotlin.math.pow
  * Real-time ambient soundscapes. Scenes are generated block by block on the mixer thread with no allocation:
  * evolving and non-repeating (every event is drawn from smooth random processes), a few % of one core at most.
  *
- * Control (any thread): [setTheme], [targetGain], [clockTickOn]. Audio thread: [render].
+ * Control (any thread): [setStyle], [targetGain], [clockTickOn]. Audio thread: [render].
  */
 internal class AmbientEngine(private val sr: Float) {
-    private val scenes = arrayOfNulls<AmbientScene>(ThemeId.entries.size)
+    /** The scenes made lately: their reverbs are not small, so only a few are kept. */
+    private val scenes = LinkedHashMap<StyleId, AmbientScene>()
     @Volatile private var requested: AmbientScene? = null
     /** master × ambient volume, 0 when off or the app is not visible. Smoothed on the audio thread. */
     @Volatile var targetGain = 0f
@@ -31,19 +32,43 @@ internal class AmbientEngine(private val sr: Float) {
     private val masterStep = 1f / (1.2f * sr)
 
     /** Creates the scene off the audio thread (it allocates delay lines) and requests a cross-fade to it. */
-    fun setTheme(theme: ThemeId) {
-        val s = scenes[theme.ordinal] ?: create(theme).also { scenes[theme.ordinal] = it }
+    @Synchronized fun setStyle(style: StyleId) {
+        val s = scenes.remove(style) ?: create(style).also { it.trim = level(style) }
+        scenes[style] = s
+        if (scenes.size > 3) scenes.remove(scenes.keys.first())
         requested = s
     }
 
-    private fun create(theme: ThemeId): AmbientScene = when (theme) {
-        ThemeId.ORRERY -> OrreryAmbient(sr)
-        ThemeId.NEBULA -> NebulaAmbient(sr)
-        ThemeId.ABYSS -> AbyssAmbient(sr)
-        ThemeId.NEON_RAIN -> NeonRainAmbient(sr)
-        ThemeId.PRISM -> PrismAmbient(sr)
-        ThemeId.FORGE -> ForgeAmbient(sr)
+    /** So that no world is much louder than the next (measured over many runs: AudioTest with CF_SEEDS). */
+    private fun level(style: StyleId): Float = when (style) {
+        StyleId.FORGE -> 0.72f
+        StyleId.ORRERY, StyleId.ROSACE -> 0.85f
+        StyleId.NEON_RAIN -> 0.80f
+        StyleId.DEPARTURES -> 1.15f
+        StyleId.PAPERCUT, StyleId.SUMI -> 1.25f // no more: single knocks and birds would startle
+        else -> 1f
     }
+
+    private fun create(style: StyleId): AmbientScene = when (style) {
+        StyleId.ORRERY -> OrreryAmbient(sr)
+        StyleId.NEBULA -> NebulaAmbient(sr)
+        StyleId.ABYSS -> AbyssAmbient(sr)
+        StyleId.NEON_RAIN -> NeonRainAmbient(sr)
+        StyleId.PRISM -> PrismAmbient(sr)
+        StyleId.FORGE -> ForgeAmbient(sr)
+        StyleId.DEPARTURES -> DeparturesAmbient(sr)
+        StyleId.CATHODE -> CathodeAmbient(sr)
+        StyleId.SUMI -> SumiAmbient(sr)
+        StyleId.BOREALIS -> BorealisAmbient(sr)
+        StyleId.PAPERCUT -> PapercutAmbient(sr)
+        StyleId.HANAMI -> HanamiAmbient(sr)
+        StyleId.QUICKSILVER -> QuicksilverAmbient(sr)
+        StyleId.KINETIC -> KineticAmbient(sr)
+        StyleId.BAUHAUS -> BauhausAmbient(sr)
+        StyleId.ROSACE -> RosaceAmbient(sr)
+    }
+
+    val playing: Boolean get() = requested != null
 
     /** True while anything is (or should become) audible. */
     fun wantsAudio(): Boolean = targetGain > 1e-4f || master > 1e-4f
@@ -88,8 +113,9 @@ internal class AmbientEngine(private val sr: Float) {
         var g = g0
         for (i in 0 until m) {
             g += d
-            l[off + i] += tl[i] * g
-            r[off + i] += tr[i] * g
+            // A thunderclap may be loud, but it must not push everything else down.
+            l[off + i] += kneeClip(tl[i] * s.trim) * g
+            r[off + i] += kneeClip(tr[i] * s.trim) * g
         }
     }
 }
@@ -117,6 +143,8 @@ internal class Drift(private val rng: Rng, private val lo: Float, private val hi
 
 /** A scene OVERWRITES l/r[0 until n] (n <= 256). */
 internal abstract class AmbientScene(protected val sr: Float) {
+    /** Evens out the worlds' loudness (AmbientEngine.level). */
+    var trim = 1f
     protected val rng = Rng()
     @Volatile var clockTickOn = false
     protected val sendL = FloatArray(256)
@@ -378,6 +406,7 @@ internal class AbyssAmbient(sr: Float) : AmbientScene(sr) {
     private val noise = Noise(rng.nextLong())
     private val rumbleLp = OnePole().apply { set(160f, sr) }
     private val rumbleLp2 = OnePole().apply { set(160f, sr) }
+    private val rumbleHp = OnePole().apply { set(36f, sr) } // what lies below is not heard, only costs headroom
     private val water = Svf().apply { set(380f, 0.7f, sr) }
     private val surge = Drift(rng, 0.35f, 1f, 5f, 14f)
     private val waterLvl = Drift(rng, 0.3f, 1f, 8f, 20f)
@@ -452,7 +481,7 @@ internal class AbyssAmbient(sr: Float) : AmbientScene(sr) {
         }
 
         for (i in 0 until n) {
-            val rb = rumbleLp2.lp(rumbleLp.lp(noise.brown())) * 0.4f * sg
+            val rb = rumbleHp.hp(rumbleLp2.lp(rumbleLp.lp(noise.brown()))) * 0.4f * sg
             water.process(noise.pink())
             val wa = water.bp * 0.16f * wl * (0.6f + 0.4f * sg)
 
