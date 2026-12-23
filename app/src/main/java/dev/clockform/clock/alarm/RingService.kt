@@ -219,6 +219,7 @@ class RingService : Service() {
     private var current: Active? = null
     private val queue = ArrayDeque<RingSession>()
     private var isForeground = false
+    private var noteId = Notifications.ID_RING
     private var lastStartId = 0
     private var notice = Notifications.RingNotice.FULL_SCREEN
 
@@ -268,6 +269,7 @@ class RingService : Service() {
         RingState.publish(null)
         try { Haptics.alarmPulse(0f) } catch (_: Throwable) { }
         releaseWakeLock()
+        JsonFile.settle()
         super.onDestroy()
     }
 
@@ -467,6 +469,7 @@ class RingService : Service() {
         releaseWakeLock()
         stopForeground(STOP_FOREGROUND_REMOVE)
         isForeground = false
+        noteId = Notifications.ID_RING
         // Only stops if no newer start request is pending (that one will then ring).
         stopSelf(lastStartId)
     }
@@ -601,7 +604,7 @@ class RingService : Service() {
         val screenUp = RingActivity.visible
         val launching = !screenUp && appVisible()
         notice = if (screenUp || launching) Notifications.RingNotice.QUIET else Notifications.RingNotice.FULL_SCREEN
-        promote(Notifications.ring(this, session, notice))
+        post(Notifications.ring(this, session, notice))
         showRingScreen()
         if (launching) handler.postDelayed(escalate, ESCALATE_MS)
     }
@@ -610,7 +613,7 @@ class RingService : Service() {
         val a = current ?: return@Runnable
         if (RingActivity.visible) return@Runnable
         notice = Notifications.RingNotice.FULL_SCREEN
-        promote(Notifications.ring(this, a.session, notice))
+        post(Notifications.ring(this, a.session, notice))
     }
 
     /**
@@ -655,9 +658,19 @@ class RingService : Service() {
 
     // ---- foreground, wake lock ----
 
+    /**
+     * Android opens the full screen (and wakes the display) only for a notification that is new. After an ignored timer or
+     * the morning light one is already there, perhaps with the display off: what follows takes the other number. The
+     * service stays in the foreground all the while.
+     */
+    private fun post(n: Notification) {
+        if (isForeground && notice == Notifications.RingNotice.FULL_SCREEN) noteId = if (noteId == Notifications.ID_RING) Notifications.ID_RING_NEXT else Notifications.ID_RING
+        promote(n)
+    }
+
     private fun promote(n: Notification) {
         try {
-            startForeground(Notifications.ID_RING, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
+            startForeground(noteId, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK)
             isForeground = true
         } catch (e: Exception) {
             Log.e(TAG, "startForeground failed", e)

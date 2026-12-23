@@ -40,6 +40,7 @@ import androidx.compose.runtime.Stable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -77,6 +78,7 @@ import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.clockform.clock.R
@@ -120,12 +122,19 @@ class Stage(val scene: SceneState, val ui: Ui, private val scope: CoroutineScope
     /** Only the world: no bars, no complications. */
     val quiet: Boolean get() = rest || bedside || greeting
     /** A sheet that has nothing to do with the world covers it. */
-    val covered: Boolean get() = panel == Panel.SETTINGS || panel == Panel.CITIES || panel == Panel.INTERVAL
+    val covered: Boolean get() = panel == Panel.SETTINGS || panel == Panel.CITIES
     /** Sheets come from the side and leave half of the world in sight. */
     var wide = false
     /** The alarm on the editing sheet; id 0 = a new one. */
     var draft by mutableStateOf<Alarm?>(null)
+    /** What it was when the sheet opened, and who is told when the sheet goes away without its changes being saved. */
+    private var drafted: Alarm? = null
+    var onUnsaved: ((Alarm) -> Unit)? = null
+    /** The first round of the intervals being set up, shown by the numerals; -1 = none. */
+    var round by mutableLongStateOf(-1L)
     var note by mutableStateOf<Note?>(null)
+    /** Where the controls of this page begin, px from the top: a note stands above them. */
+    var brink by mutableFloatStateOf(Float.NaN)
     /** Counts touches, to start the quiet period anew. */
     var touches by mutableIntStateOf(0)
     /** The vertical pull towards another world, px, and which one it leads to. */
@@ -147,12 +156,14 @@ class Stage(val scene: SceneState, val ui: Ui, private val scope: CoroutineScope
     fun open(p: Panel) { if (panel == p) return; wake(); panel = p; Fx.cue(Cue.PANEL_OPEN) }
     fun close(quiet: Boolean = false) {
         if (panel == Panel.NONE) return
+        val lost = draft?.takeIf { panel == Panel.ALARM && it != drafted }
         wake(); panel = Panel.NONE; draft = null; scene.editAt = 0L; Sound.stopPreview()
+        if (lost != null) onUnsaved?.invoke(lost)
         if (!quiet) Fx.cue(Cue.PANEL_CLOSE)
     }
 
     /** A new alarm, or [a] on the editing sheet. */
-    fun edit(a: Alarm) { draft = a; if (mode != Mode.ALARM) go(Mode.ALARM); open(Panel.ALARM) }
+    fun edit(a: Alarm) { draft = a; drafted = a; if (mode != Mode.ALARM) go(Mode.ALARM); open(Panel.ALARM) }
 
     fun tell(text: String, action: String? = null, onAction: () -> Unit = {}) { note = Note(text, action, onAction) }
 
@@ -172,6 +183,8 @@ data class Room(val w: Dp, val h: Dp, val top: Dp, val bottom: Dp, val left: Dp,
     /** Height of the bar at the top and of the dock. */
     val bar = top + 60.dp
     val dock = bottom + 78.dp
+    /** A phone on its side: every line counts. */
+    val tight = wide && h < 420.dp
     /** In a wide window the controls have the right-hand side to themselves. */
     val side = if (wide) minOf(w * 0.46f, 420.dp) else 0.dp
 }
@@ -219,7 +232,7 @@ fun StageScreen(stage: Stage, world: @Composable () -> Unit) {
     // The bedside is dark and empty, whichever way it was asked for.
     LaunchedEffect(stage.bedside) { if (stage.bedside && stage.panel != Panel.NONE) stage.close(quiet = true) }
     LaunchedEffect(stage) {
-        androidx.compose.runtime.snapshotFlow { when (stage.panel) { Panel.SETTINGS, Panel.CITIES -> 0.75f; Panel.INTERVAL -> 0.55f; Panel.ALARM -> 0.12f; else -> 0f } }.collect { stage.scene.veil = it; stage.scene.hidden = it > 0.7f && !stage.wide }
+        androidx.compose.runtime.snapshotFlow { when (stage.panel) { Panel.SETTINGS, Panel.CITIES -> if (stage.wide) 0.45f else 0.75f; Panel.ALARM, Panel.INTERVAL -> 0.12f; else -> 0f } }.collect { stage.scene.veil = it; stage.scene.hidden = it > 0.7f && !stage.wide }
     }
     LaunchedEffect(settings, stage.bedside) {
         stage.scene.quality = settings.quality
@@ -402,10 +415,11 @@ fun BoxScope.Controls(mode: Mode, modifier: Modifier = Modifier, wideAlign: Alig
     var top by remember { mutableStateOf(Float.NaN) }
     fun report() {
         if (stage.mode != mode || top.isNaN() || stage.bedside) return
+        stage.brink = top
         with(density) {
             val l = room.left.toPx(); val t = room.bar.toPx()
             stage.scene.box = when {
-                stage.panel == Panel.GALLERY || stage.panel == Panel.ALARM ->
+                stage.panel != Panel.NONE && (room.wide || !stage.covered) ->
                     if (room.wide) HeroBox(l + 20.dp.toPx(), t, (room.w - room.right - sheetWidth(room)).toPx() - 20.dp.toPx(), (room.h - room.bottom - 24.dp).toPx())
                     else HeroBox(20.dp.toPx(), t, room.w.toPx() - 20.dp.toPx(), (room.h - sheetH - 14.dp).toPx())
                 room.wide && mode == Mode.CLOCK -> HeroBox(l + 28.dp.toPx(), t * 0.55f, (room.w - room.right - 28.dp).toPx(), top - 6.dp.toPx())
@@ -455,8 +469,8 @@ private fun BoxScope.Bars() {
             .graphicsLayer { alpha = a.value; translationY = -(1f - a.value) * 18.dp.toPx() },
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        WorldName()
-        Spacer(Modifier.weight(1f))
+        // The buttons beside it always have their room; a long name gives way.
+        Box(Modifier.weight(1f), Alignment.CenterStart) { WorldName() }
         UpdatePill { stage.open(Panel.SETTINGS) }
         BareButton(Icon.MOON, stringResource(R.string.bedside), { stage.go(Mode.CLOCK, quiet = true); stage.bedside = true; Fx.cue(Cue.PANEL_CLOSE) })
         val open = flow(stage.panel == Panel.SETTINGS)
@@ -482,7 +496,7 @@ private fun WorldName() {
             }.padding(horizontal = 10.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Words(ui.style.title, Modifier.clearAndSetSemantics { }, 14.sp, halo = true)
+            Words(ui.style.title, Modifier.weight(1f, false).clearAndSetSemantics { }, 14.sp, halo = true, fit = true)
             Spacer(Modifier.width(6.dp))
             val open = flow(stage.panel == Panel.GALLERY)
             Glyph(Icon.DOWN, size = 14.dp, t = { open.value }) { it.accent }
@@ -513,7 +527,7 @@ private fun Dock(modifier: Modifier) {
                 ) {
                     fun tint(u: Ui): Color { val n = (1f - abs(stage.pos.value - m.ordinal)).coerceIn(0f, 1f); return lerp(u.ink.copy(alpha = 0.72f), if (u.light > 0.5f) u.accent else u.accent.lighter(0.25f), n) }
                     Glyph(when (m) { Mode.CLOCK -> Icon.CLOCK; Mode.ALARM -> Icon.ALARM; Mode.TIMER -> Icon.TIMER; Mode.STOPWATCH -> Icon.STOPWATCH }, size = 24.dp, t = t, color = ::tint)
-                    Words(name, Modifier.padding(top = 4.dp).clearAndSetSemantics { }, 10.sp, tracking = 0.5f, halo = true, color = ::tint)
+                    Words(name, Modifier.padding(start = 7.dp, end = 7.dp, top = 4.dp).clearAndSetSemantics { }, 10.sp, tracking = 0.5f, halo = true, align = TextAlign.Center, fit = true, color = ::tint)
                 }
             }
         }
@@ -536,8 +550,11 @@ private fun BoxScope.NoteLine() {
     val gone by remember { derivedStateOf { a.value < 0.01f } }
     val s = shown ?: return
     if (gone && n == null) return
+    // It covers words, never a button: above the controls, beside them in a wide window, on a sheet at its lower end.
+    val free = stage.panel == Panel.NONE && !stage.bedside
+    val up = if (free && !room.wide && !stage.brink.isNaN()) room.h - with(LocalDensity.current) { stage.brink.toDp() } + 8.dp else if (free && room.wide) room.bottom + 14.dp else room.dock + 10.dp
     Row(
-        Modifier.align(Alignment.BottomCenter).padding(bottom = room.dock + 10.dp, start = 16.dp, end = 16.dp).widthIn(max = 440.dp)
+        Modifier.align(if (free && room.wide) Alignment.BottomStart else Alignment.BottomCenter).padding(bottom = up, start = 16.dp + room.left, end = 16.dp + if (free && room.wide) room.side + room.right else 0.dp).widthIn(max = 440.dp)
             .graphicsLayer { alpha = a.value.coerceIn(0f, 1f); translationY = (1f - a.value) * 40.dp.toPx() }
             .drawBehind { with(ui.material) { sheet(ui, corner(size.height).coerceAtMost(22.dp.toPx())) } }
             .padding(start = 20.dp, end = if (s.action != null) 6.dp else 20.dp).height(54.dp).semantics { liveRegion = LiveRegionMode.Polite },

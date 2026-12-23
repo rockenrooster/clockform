@@ -298,7 +298,7 @@ fun Item(title: String, hint: String? = null, modifier: Modifier = Modifier, ico
         Row(Modifier.fillMaxWidth().defaultMinSize(minHeight = 56.dp).padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             if (icon != null) { Glyph(icon, size = 20.dp) { it.dim.copy(alpha = 1f) }; Spacer(Modifier.width(14.dp)) }
             Column(Modifier.weight(1f)) {
-                Words(title, size = 16.sp, caps = false, lines = 2)
+                Words(title, size = 16.sp, caps = false, lines = 3)
                 if (hint != null) Words(hint, Modifier.padding(top = 2.dp), 13.sp, caps = false, lines = 3, plain = true) { it.dim.copy(alpha = 1f) }
             }
             if (control != null) { Spacer(Modifier.width(12.dp)); control() }

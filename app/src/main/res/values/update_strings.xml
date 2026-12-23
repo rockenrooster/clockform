@@ -30,6 +30,10 @@
 
     <!-- The pill by the settings bezel -->
     <string name="update_pill">Update · build %1$d</string>
+    <string name="update_pill_short">Update</string>
+    <string name="update_arrived">Build %1$d is here</string>
+    <string name="update_news">What\'s new</string>
+    <string name="update_whats_new">What\'s new in this build</string>
     <string name="update_pill_downloading">Updating · %1$d%%</string>
     <string name="update_pill_ready">Ready to install</string>
     <string name="update_pill_failed">Update paused</string>

@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -47,7 +48,7 @@ import kotlin.math.PI
 import kotlin.math.sin
 
 private val hours12 = Scale(12, true, 38.dp, { if (it == 0) "12" else "$it" }, { 2 })
-private val hours24 = Scale(24, true, 34.dp, { "%02d".format(it) }, { if (it % 6 == 0) 2 else 1 })
+private val hours24 = Scale(24, true, 34.dp, { "$it" }, { if (it % 6 == 0) 2 else 1 })
 private val minutes = Scale(60, true, 14.dp, { if (it % 5 == 0) "%02d".format(it) else null }, { if (it % 15 == 0) 2 else if (it % 5 == 0) 1 else 0 })
 
 /** Sets one alarm, while the world's own numerals show the time being dialled. */
@@ -67,14 +68,20 @@ fun ColumnScope.AlarmSheet() {
     val savedText = stringResource(R.string.alarm_rings_in, Format.span(at - System.currentTimeMillis()))
     fun save() {
         val b = stage.draft ?: return
-        AlarmRepository.upsert(b.copy(enabled = true))
+        AlarmRepository.upsert(b.copy(enabled = true)); stage.draft = null
         Fx.moment(Cue.ALARM_SET, Pulse.ALARM_SET); stage.close(quiet = true); stage.tell(savedText); gate.onScheduled()
+    }
+    // Pulled away with changes on it: they can still be kept.
+    val notSaved = stringResource(if (a.id == 0) R.string.alarm_not_saved else R.string.alarm_changes_lost); val keep = stringResource(R.string.save)
+    DisposableEffect(notSaved) {
+        stage.onUnsaved = { b -> stage.tell(notSaved, keep) { AlarmRepository.upsert(b.copy(enabled = true)); Fx.moment(Cue.ALARM_SET, Pulse.ALARM_SET); gate.onScheduled() } }
+        onDispose { stage.onUnsaved = null }
     }
 
     Title(stringResource(if (a.id == 0) R.string.alarm_new else R.string.alarm_edit)) {
         if (a.id != 0) BareButton(Icon.TRASH, stringResource(R.string.delete), {
             val old = AlarmRepository.get(a.id)
-            AlarmRepository.delete(a.id); Fx.moment(Cue.ALARM_DELETE, Pulse.RESET, strength = 0.7f); stage.close(quiet = true)
+            AlarmRepository.delete(a.id); stage.draft = null; Fx.moment(Cue.ALARM_DELETE, Pulse.RESET, strength = 0.7f); stage.close(quiet = true)
             stage.tell(deleted, undo) { if (old != null) AlarmRepository.upsert(old) }
         }, cue = null)
         Button(stringResource(R.string.save), ::save, icon = Icon.CHECK, on = true, cue = null)
@@ -129,7 +136,7 @@ fun ColumnScope.AlarmSheet() {
         // ---- where it wakes ----
         Heading(stringResource(R.string.alarm_world), icon = Icon.EYE)
         val scroll = rememberScrollState()
-        Row(Modifier.horizontalScroll(scroll).padding(vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
+        Row(Modifier.sides(scroll).horizontalScroll(scroll).padding(vertical = 6.dp), Arrangement.spacedBy(10.dp)) {
             WorldCard(null, a.style == null, 92.dp) { set(a.copy(style = null)) }
             for (s in Styles.all) WorldCard(s.id, a.style == s.id, 92.dp) { set(a.copy(style = s.id, tone = if (a.tone == AlarmTone.of(a.style ?: stage.scene.style)) AlarmTone.of(s.id) else a.tone)) }
         }
@@ -145,7 +152,7 @@ private fun Tones(chosen: AlarmTone, onPick: (AlarmTone) -> Unit) {
     // The world's own piece first, then the one for all of them, then the others.
     val order = remember(here) { listOf(AlarmTone.of(here), AlarmTone.DAWN) + AlarmTone.entries.filter { it != AlarmTone.DAWN && it.style != here } }
     LaunchedEffect(Unit) { val i = order.indexOf(chosen); if (i > 1) scroll.scrollTo(i * 380) }
-    Row(Modifier.horizontalScroll(scroll).padding(vertical = 8.dp), Arrangement.spacedBy(10.dp)) {
+    Row(Modifier.sides(scroll).horizontalScroll(scroll).padding(vertical = 8.dp), Arrangement.spacedBy(10.dp)) {
         for (t in order) {
             val live = playing == t
             Plate({ if (live) Sound.stopPreview() else { if (t != chosen) onPick(t); Sound.previewTone(t) } }, Modifier.height(50.dp), t == chosen, t.title, Role.RadioButton, cue = null) { lit, _ ->

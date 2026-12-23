@@ -12,7 +12,6 @@
 
     <!-- Titles -->
     <string name="alarm_title">Alarm</string>
-    <string name="timer_title">Timer</string>
     <string name="timer_done">Time\'s up</string>
     <string name="stopwatch_title">Stopwatch</string>
     <string name="missed_alarm_title">Missed alarm</string>
@@ -22,6 +21,7 @@
 
     <!-- Status lines -->
     <string name="timer_running">%1$s timer</string>
+    <string name="timer_ends">Ends at %1$s</string>
     <plurals name="stopwatch_laps">
         <item quantity="one">%1$d lap</item>
         <item quantity="other">%1$d laps</item>

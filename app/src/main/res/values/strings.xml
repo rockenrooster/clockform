@@ -13,7 +13,9 @@
     <string name="close">Close</string>
     <string name="save">Save</string>
     <string name="done">Done</string>
-    <string name="cancel">Cancel</string>
+    <string name="more">More</string>
+    <string name="less">Less</string>
+    <string name="volume">Volume</string>
     <string name="delete">Delete</string>
     <string name="undo">Undo</string>
     <string name="next">Next</string>
@@ -36,6 +38,8 @@
     <string name="cities_edit">Choose cities</string>
     <string name="cities_none">See the time in other places under the clock</string>
     <string name="cities_search">City or country</string>
+    <string name="cities_all">All</string>
+    <string name="cities_nothing">Nothing by that name. Try the country, or the nearest large city.</string>
 
     <!-- Worlds -->
     <string name="worlds">Worlds</string>
@@ -58,6 +62,8 @@
     <string name="alarms_none_hint">Or let one of the worlds wake you.</string>
     <string name="alarm_rings_in">Rings in %1$s</string>
     <string name="alarm_deleted">Alarm deleted</string>
+    <string name="alarm_not_saved">Alarm not saved</string>
+    <string name="alarm_changes_lost">Changes not saved</string>
     <string name="days_once">Once</string>
     <string name="days_every">Every day</string>
     <string name="days_week">Weekdays</string>
@@ -90,11 +96,14 @@
     <string name="ring_slide">Slide to stop</string>
     <string name="ring_slide_task">Slide to begin</string>
     <string name="ring_shake">Shake to stop</string>
+    <string name="timer_ago">%1$s ago</string>
 
     <!-- Timers -->
     <string name="timer_length">Timer length</string>
     <string name="timer_name">Name</string>
     <string name="timer_another">Another timer</string>
+    <string name="timer_new">New timer</string>
+    <string name="timer_new_cancel">New timer. Cancel</string>
     <string name="timer_removed">Timer removed</string>
     <string name="timer_started">Timer: %1$s</string>
     <string name="preset_keep">Keep this length</string>
@@ -131,7 +140,8 @@
     <string name="set_seconds">Show seconds</string>
     <string name="set_awake">Keep the screen on</string>
     <string name="set_awake_hint">While ClockForm is open</string>
-    <string name="set_volume">All sounds</string>
+    <string name="set_volume_alarm">Alarms</string>
+    <string name="set_volume">App sounds</string>
     <string name="set_volume_ui">Controls</string>
     <string name="set_volume_ambient">Soundscape volume</string>
     <string name="set_ambient">Soundscape</string>
@@ -176,6 +186,9 @@
     <string name="need_exact_why">Without this Android may ring minutes late</string>
     <string name="need_full_screen">Let alarms fill the lock screen</string>
     <string name="need_full_screen_why">Without this they ring as a notification only</string>
+    <string name="need_volume">The alarm volume is very low</string>
+    <string name="need_volume_why">Alarms and timers could hardly be heard</string>
+    <string name="need_volume_act">Turn up</string>
 
     <!-- Introduction -->
     <string name="intro_side">Swipe sideways</string>

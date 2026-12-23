@@ -212,15 +212,21 @@ class Updater(
         }
 
         /**
-         * Release notes as plain lines: no Markdown emphasis or code marks, "-" lines as bullets, and the install
-         * boilerplate and certificate line left out (the card has its own words for those).
+         * What is new, for people: the changes alone, as plain lines. Build data, checksums, commit numbers and install
+         * advice stay on GitHub.
          */
-        fun notesText(md: String): String = md.lines()
-            .map { it.replace("**", "").replace("`", "") }
-            .filterNot { it.startsWith("Install:") || it.startsWith("Signing certificate") }
-            .joinToString("\n") { if (it.startsWith("- ")) "•  " + it.removePrefix("- ") else it }
-            .replace(Regex("\n{3,}"), "\n\n")
-            .trim()
+        fun notesText(md: String): String {
+            val all = md.lines().map { it.replace("**", "").replace("`", "").trim() }
+            val from = all.indexOfFirst { it.startsWith("Changes") || it.startsWith("Latest changes") }
+            val news = (if (from >= 0) all.drop(from + 1) else all.filterNot { it.startsWith("Install:") || it.startsWith("Signing certificate") })
+                .filter { it.isNotEmpty() }
+            // A commit's own line ends with its number; with points below it, it is their heading.
+            val commit = Regex("\\s*\\([0-9a-f]{7,}\\)$")
+            return news.mapIndexed { i, l ->
+                val heads = commit.containsMatchIn(l) && news.getOrNull(i + 1)?.let { it.startsWith("- ") && !commit.containsMatchIn(it) } == true
+                (if (l.startsWith("- ") && !heads) "•  " else "") + l.removePrefix("- ").replace(commit, "")
+            }.joinToString("\n")
+        }
     }
 }
 

@@ -7,6 +7,7 @@ import android.text.format.DateFormat
 import android.util.AtomicFile
 import android.util.Log
 import dev.clockform.clock.core.SettingsStore
+import dev.clockform.clock.core.clockPattern
 import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
@@ -14,15 +15,30 @@ import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 internal const val TAG = "ClockForm.Alarm"
 
 /**
  * One small JSON document in **device-protected** storage (readable before the first unlock after a reboot),
  * written atomically (write to a temp file, fsync, rename) so a crash mid-write never loses the previous state.
+ * Writing has its own thread: a busy disk can take seconds, and a finger is waiting. Whoever ends right after a change
+ * (a broadcast, a service: the process may go with it) calls [settle] first.
  */
 internal class JsonFile(context: Context, name: String) {
+    companion object {
+        private val disk = Executors.newSingleThreadExecutor { Thread(it, "cf-disk") }
+
+        /** Waits until everything written so far is on the disk (not for ever: a broadcast has ten seconds). */
+        fun settle() {
+            try { disk.submit(Runnable { }).get(4, TimeUnit.SECONDS) } catch (e: Exception) { Log.w(TAG, "the disk is slow", e) }
+        }
+    }
+
     private val file = AtomicFile(File(context.createDeviceProtectedStorageContext().filesDir, name))
+    /** The newest state that is not on the disk yet; what it replaces need not get there any more. */
+    private var waiting: JSONObject? = null
 
     fun read(): JSONObject? = try {
         JSONObject(String(file.readFully(), Charsets.UTF_8))
@@ -34,6 +50,11 @@ internal class JsonFile(context: Context, name: String) {
     }
 
     fun write(json: JSONObject) {
+        synchronized(this) { val queued = waiting != null; waiting = json; if (queued) return }
+        disk.execute { synchronized(this) { waiting.also { waiting = null } }?.let(::store) }
+    }
+
+    private fun store(json: JSONObject) {
         val out = try {
             file.startWrite()
         } catch (e: Exception) {
@@ -69,8 +90,7 @@ internal object TimeText {
     private fun is24h(context: Context): Boolean =
         try { SettingsStore.is24h() } catch (_: Exception) { DateFormat.is24HourFormat(context) }
 
-    private fun pattern(context: Context): String =
-        DateFormat.getBestDateTimePattern(Locale.getDefault(), if (is24h(context)) "Hm" else "hma")
+    private fun pattern(context: Context): String = clockPattern(Locale.getDefault(), is24h(context))
 
     fun clock(context: Context, hour: Int, minute: Int): String {
         val cal = Calendar.getInstance().apply {

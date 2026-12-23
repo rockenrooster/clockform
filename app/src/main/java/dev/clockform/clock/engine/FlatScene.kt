@@ -58,7 +58,7 @@ private class FlatScene(context: Context, private val state: SceneState) : View(
         glow.shader = RadialGradient(cx, cy, height * (0.35f + 0.25f * state.ringing), (p.accent.toInt() and 0xFFFFFF) or (((40 + 110 * maxOf(state.ringing, state.dawn)) * (1f - 0.7f * state.night)).toInt() shl 24), 0, Shader.TileMode.CLAMP)
         c.drawRect(0f, 0f, width.toFloat(), height.toFloat(), glow)
         val wall = System.currentTimeMillis(); val e = SystemClock.elapsedRealtime(); val zone = state.zone ?: TimeZone.getDefault()
-        fun span(ms: Long): String { val t = ms / 1000L; return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%02d:%02d".format(t / 60, t % 60) }
+        fun span(ms: Long): String { val t = ms / 1000L; return if (t >= 3600) "%d:%02d:%02d".format(t / 3600, t / 60 % 60, t % 60) else "%d:%02d".format(t / 60, t % 60) }
         fun clock(at: Long): String { val k = Calendar.getInstance(zone).apply { timeInMillis = at }; val h = k.get(Calendar.HOUR_OF_DAY); return "%d:%02d".format(if (TimeBus.use24h) h else if (h % 12 == 0) 12 else h % 12, k.get(Calendar.MINUTE)) }
         val text: String; val line: String
         val alarm = if (state.editAt > 0L) state.editAt else TimeBus.nextAlarmAt

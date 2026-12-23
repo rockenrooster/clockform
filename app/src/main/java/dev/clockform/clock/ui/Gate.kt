@@ -4,6 +4,7 @@ import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -29,23 +30,27 @@ import dev.clockform.clock.alarm.AlarmScheduler
 import dev.clockform.clock.alarm.Notifications
 
 /** What Android may still withhold from an alarm clock, and where to grant it. */
-enum class Need(val title: Int, val why: Int) {
+enum class Need(val title: Int, val why: Int, val act: Int = R.string.allow) {
     NOTIFICATIONS(R.string.need_notifications, R.string.need_notifications_why),
     EXACT(R.string.need_exact, R.string.need_exact_why),
-    FULL_SCREEN(R.string.need_full_screen, R.string.need_full_screen_why);
+    FULL_SCREEN(R.string.need_full_screen, R.string.need_full_screen_why),
+    VOLUME(R.string.need_volume, R.string.need_volume_why, R.string.need_volume_act);
 
     fun missing(c: Context): Boolean = when (this) {
         NOTIFICATIONS -> !Notifications.areEnabled(c)
         EXACT -> !AlarmScheduler.canScheduleExact(c)
         FULL_SCREEN -> !Notifications.canUseFullScreenIntent(c)
+        VOLUME -> c.getSystemService(AudioManager::class.java).let { it.getStreamVolume(AudioManager.STREAM_ALARM) <= it.getStreamMaxVolume(AudioManager.STREAM_ALARM) / 7 }
     }
 
     fun open(c: Context) {
+        if (this == VOLUME) { runCatching { val am = c.getSystemService(AudioManager::class.java); am.setStreamVolume(AudioManager.STREAM_ALARM, am.getStreamMaxVolume(AudioManager.STREAM_ALARM) * 2 / 3, 0) }; return }
         val app = Uri.parse("package:${c.packageName}")
         c.go(when (this) {
             NOTIFICATIONS -> Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, c.packageName)
             EXACT -> if (Build.VERSION.SDK_INT >= 31) Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, app) else return
             FULL_SCREEN -> if (Build.VERSION.SDK_INT >= 34) Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, app) else return
+            VOLUME -> return
         })
     }
 }
@@ -64,6 +69,12 @@ class Gate internal constructor(private val context: Context, private val stage:
         if (told) return
         val n = Need.entries.firstOrNull { it.missing(context) } ?: return
         told = true
+        if (n == Need.VOLUME) {
+            // Some keep it low on purpose: once a week is enough.
+            val p = context.getSharedPreferences("gate", Context.MODE_PRIVATE); val now = System.currentTimeMillis()
+            if (now - p.getLong("volume", 0L) in 0L..7 * 86_400_000L) return
+            p.edit().putLong("volume", now).apply()
+        }
         val (text, act) = texts.getValue(n)
         stage.tell(text, act) { n.open(context) }
     }
@@ -76,7 +87,7 @@ fun rememberGate(stage: Stage): Gate {
     val context = LocalContext.current
     val holder = remember { arrayOfNulls<Gate>(1) }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { holder[0]?.remind() }
-    val allow = stringResource(R.string.allow); val texts = Need.entries.associateWith { stringResource(it.title) to allow }
+    val texts = Need.entries.associateWith { stringResource(it.title) to stringResource(it.act) }
     return remember(stage, launcher) { Gate(context, stage, texts) { launcher.launch(Manifest.permission.POST_NOTIFICATIONS) }.also { holder[0] = it } }
 }
 
@@ -89,5 +100,5 @@ fun Needs() {
     val missing = remember(round) { Need.entries.filter { it.missing(context) } }
     if (missing.isEmpty()) return
     Heading(stringResource(R.string.needs), icon = Icon.ALARM)
-    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) { for (n in missing) Item(stringResource(n.title), stringResource(n.why)) { Button(stringResource(R.string.allow), { n.open(context) }, on = true, height = 42.dp) } }
+    Column(Modifier.fillMaxWidth().padding(bottom = 4.dp)) { for (n in missing) Item(stringResource(n.title), stringResource(n.why)) { Button(stringResource(n.act), { n.open(context); round++ }, on = true, height = 42.dp) } }
 }

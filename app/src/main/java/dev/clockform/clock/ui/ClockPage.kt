@@ -71,10 +71,14 @@ fun BoxScope.ClockPage() {
     Controls(Mode.CLOCK) {
         val scroll = rememberScrollState()
         var globe by remember { mutableIntStateOf(0) }
-        Box(Modifier.graphicsLayer { alpha = all.value }.height(64.dp), Alignment.Center) {
+        var view by remember { mutableIntStateOf(0) }
+        Box(Modifier.graphicsLayer { alpha = all.value }.height(64.dp).onSizeChanged { view = it.width }, Alignment.Center) {
             Row(
                 // Left alone, only what tells something stays, and it moves to the middle.
-                Modifier.graphicsLayer { translationX = if (scroll.maxValue == 0) (1f - quiet.value) * (globe + 10.dp.toPx()) / 2f else 0f }.horizontalScroll(scroll).padding(horizontal = 18.dp, vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
+                Modifier.graphicsLayer {
+                    val gone = globe + 10.dp.toPx(); val rest = view + scroll.maxValue - gone
+                    translationX = (1f - quiet.value) * (if (scroll.maxValue == 0) gone / 2f else if (rest <= view) (view - rest) / 2f + scroll.value else 0f)
+                }.sides(scroll).horizontalScroll(scroll).padding(horizontal = 18.dp, vertical = 8.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically,
             ) {
                 if (next > 0L) {
                     val at = Format.clockText(next, h24); val d = Format.daysAhead(next)

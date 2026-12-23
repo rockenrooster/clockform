@@ -13,6 +13,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Random
 import kotlin.math.abs
+import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sin
@@ -29,7 +31,8 @@ internal object Sims {
 
 /**
  * Departures: the words on the small flaps: the date above the figures, two lines below. Five rows of twelve; uAct[i] holds two flaps: x = code + 64 * old code,
- * y = progress of the flip, z and w the same for the next one. Codes are ASCII minus 32.
+ * y = progress of the flip, z and w the same for the next one. Codes are ASCII minus 32. A line without room between the
+ * figures and the controls stays blank; the fourth row's first flap tells the shader to leave out the yellow row too.
  */
 private class Board : Sim {
     private val code = IntArray(CELLS)
@@ -45,8 +48,9 @@ private class Board : Sim {
         val st = f.state
         val timer = f.timer
         val laps = f.stopwatch.laps.size
-        val k = ((((f.dateKey * 31L + st.mode.ordinal) * 31L + (f.nextAlarmAt / 60_000L)) * 31L + timer.state.ordinal) * 31L + laps) * 31L + timer.label.hashCode() + (if (TimeBus.use24h) 1 else 0) + (st.caption?.hashCode() ?: 0) + (if (st.ringing > 0f) 77 else 0)
-        if (k != key) { key = k; write(f, laps) }
+        val room = room(f, w, h, numerals)
+        val k = room + 16L * (((((f.dateKey * 31L + st.mode.ordinal) * 31L + (f.nextAlarmAt / 60_000L)) * 31L + timer.state.ordinal) * 31L + laps) * 31L + timer.label.hashCode() + (if (TimeBus.use24h) 1 else 0) + (st.caption?.hashCode() ?: 0) + (if (st.ringing > 0f) 77 else 0))
+        if (k != key) { key = k; write(f, laps, room) }
         for (i in 0 until CELLS) if (t[i] < 1f) { if (wait[i] > 0f) wait[i] -= f.dt else t[i] = minOf(1f, t[i] + f.dt / 0.42f) }
         for (i in 0 until CELLS / 2) {
             val a = i * 2; val b = a + 1
@@ -54,11 +58,20 @@ private class Board : Sim {
         }
     }
 
-    private fun write(f: Frame, laps: Int) {
+    /** Which lines fit: 1 = the date above the figures, 2 and 4 = the two below, 8 = the yellow row under them. Cells as in the shader. */
+    private fun room(f: Frame, w: Int, h: Int, n: Numerals): Int {
+        val b = f.state.box ?: return 15
+        val c = w / (if (w > h) 26f else 12f) * 1.46f
+        val top = floor((n.centerY - n.halfH * 1.08f) / c); val end = ceil((n.centerY + n.halfH * 1.08f) / c)
+        fun fits(row: Float) = row * c >= b.top - 0.2f * c && (row + 1f) * c <= b.bottom + 0.5f * c
+        return (if (fits(top - 1f)) 1 else 0) + (if (fits(end)) 2 else 0) + (if (fits(end + 1f)) 4 else 0) + if (fits(end + 2f)) 8 else 0
+    }
+
+    private fun write(f: Frame, laps: Int, room: Int) {
         val l = f.locale
         val now = Date(f.nowWall)
         fun fmt(p: String, d: Date = now) = SimpleDateFormat(p, l).apply { timeZone = f.zone }.format(d)
-        val hm = if (TimeBus.use24h) "HH:mm" else "h:mm a"
+        val hm = if (TimeBus.use24h) "H:mm" else "h:mm a"
         rows[0] = (fmt("EEE") + " " + fmt(if (DateFormat.getBestDateTimePattern(l, "MMMd").startsWith("M")) "MMM d" else "d MMM")).replace(".", "")
         val place = f.state.caption ?: f.zone.id.substringAfterLast('/').replace('_', ' ')
         val timer = f.timer
@@ -75,6 +88,8 @@ private class Board : Sim {
             else -> listOf(place, "ON TIME")
         }
         rows[1] = status[0]; rows[2] = status[1]
+        for (r in 0..2) if (room and (1 shl r) == 0) rows[r] = ""
+        rows[3] = if (room and 8 == 0) "-" else ""
         for (r in 0 until ROWS) {
             val s = (latin?.transliterate(rows[r]) ?: rows[r]).uppercase()
             for (c in 0 until COLS) {

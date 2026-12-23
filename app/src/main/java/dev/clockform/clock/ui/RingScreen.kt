@@ -5,6 +5,7 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
+import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
@@ -34,6 +35,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
@@ -50,6 +52,8 @@ import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.inset
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
@@ -81,15 +85,18 @@ import kotlinx.coroutines.launch
 @Composable
 fun RingScreen(ui: Ui, scene: SceneState, s: RingSession, leaving: Boolean, taskFirst: Boolean, onSnooze: () -> Unit, onStop: () -> Unit) {
     var working by remember(s.token) { mutableStateOf(taskFirst && s.task != WakeTask.NONE) }
+    LaunchedEffect(taskFirst) { if (taskFirst && s.task != WakeTask.NONE) working = true } // asked for while the screen was already there
     CompositionLocalProvider(LocalUi provides ui) {
         BoxWithConstraints(Modifier.fillMaxSize()) {
             val wide = maxWidth > maxHeight; val density = LocalDensity.current; val w = maxWidth; val h = maxHeight
-            LaunchedEffect(w, h, working, leaving) {
+            var under by remember { mutableFloatStateOf(Float.NaN) }
+            LaunchedEffect(w, h, working, leaving, under) {
+                if (!wide && under.isNaN()) return@LaunchedEffect
                 with(density) {
                     scene.box = when {
                         leaving -> HeroBox(24.dp.toPx(), h.toPx() * 0.24f, w.toPx() - 24.dp.toPx(), h.toPx() * 0.72f)
                         wide -> HeroBox(32.dp.toPx(), h.toPx() * 0.12f, w.toPx() * 0.54f, h.toPx() * 0.86f)
-                        else -> HeroBox(20.dp.toPx(), h.toPx() * 0.08f, w.toPx() - 20.dp.toPx(), h.toPx() * if (working) 0.36f else 0.55f)
+                        else -> HeroBox(20.dp.toPx(), h.toPx() * 0.08f, w.toPx() - 20.dp.toPx(), minOf(h.toPx() * if (working) 0.42f else 0.55f, under - 12.dp.toPx()))
                     }
                 }
             }
@@ -97,17 +104,18 @@ fun RingScreen(ui: Ui, scene: SceneState, s: RingSession, leaving: Boolean, task
             val a = animateFloatAsState(if (leaving) 0f else 1f, tween(420), label = "ring")
             Column(
                 Modifier.align(if (wide) Alignment.CenterEnd else Alignment.BottomCenter).then(if (wide) Modifier.width(w * 0.42f) else Modifier.fillMaxWidth().widthIn(max = 520.dp))
+                    .onGloballyPositioned { if (!leaving) under = it.positionInRoot().y }
                     .graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 50.dp.toPx() }.padding(start = 24.dp, end = 24.dp, bottom = if (wide) 12.dp else 40.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 if (working && !leaving) {
-                    if (s.task == WakeTask.SHAKE && hasMotion(LocalContext.current)) Shaking(onStop) else Sums(onStop)
-                    if (s.kind == RingKind.ALARM) Button(stringResource(R.string.ring_snooze, s.snoozeMinutes), onSnooze, Modifier.padding(top = 14.dp), Icon.SNOOZE, height = 50.dp, cue = null)
+                    if (s.task == WakeTask.SHAKE && hasMotion(LocalContext.current)) Shaking(onStop) else Sums(h < 440.dp, onStop)
+                    if (s.kind == RingKind.ALARM) Button(stringResource(R.string.ring_snooze, s.snoozeMinutes), onSnooze, Modifier.padding(top = if (h < 440.dp) 6.dp else 14.dp), Icon.SNOOZE, height = if (h < 440.dp) 42.dp else 50.dp, cue = null)
                     return@Column
                 }
                 Words(s.title, Modifier.arrive(1), 26.sp, align = TextAlign.Center, lines = 2, halo = true, fit = true)
-                val under = when { s.kind == RingKind.DAWN -> s.subtitle; s.kind == RingKind.TIMER -> s.subtitle; s.snoozes == 1 -> stringResource(R.string.ring_caption_snoozed_once); s.snoozes > 1 -> stringResource(R.string.ring_caption_snoozed, s.snoozes); else -> "" }
-                if (under.isNotEmpty()) Words(under, Modifier.padding(top = 8.dp).arrive(2), 14.sp, tracking = 0.8f, align = TextAlign.Center, halo = true) { it.ink.copy(alpha = 0.88f) }
+                val sub = when { s.kind == RingKind.DAWN -> s.subtitle; s.kind == RingKind.TIMER -> s.subtitle + since(s.firedElapsed); s.snoozes == 1 -> stringResource(R.string.ring_caption_snoozed_once); s.snoozes > 1 -> stringResource(R.string.ring_caption_snoozed, s.snoozes); else -> "" }
+                if (sub.isNotEmpty()) Words(sub, Modifier.padding(top = 8.dp).arrive(2), 14.sp, tracking = 0.8f, align = TextAlign.Center, halo = true) { it.ink.copy(alpha = 0.88f) }
                 Spacer(Modifier.height(26.dp))
                 when (s.kind) {
                     RingKind.DAWN -> Wide(stringResource(R.string.action_awake), Icon.SUN, true, onStop, 3)
@@ -117,6 +125,13 @@ fun RingScreen(ui: Ui, scene: SceneState, s: RingSession, leaving: Boolean, task
             }
         }
     }
+}
+
+/** "  ·  0:12 ago": how long the pasta has been ready. */
+@Composable
+private fun since(fired: Long): String {
+    val ago by produceState(0L, fired) { while (true) { val e = SystemClock.elapsedRealtime() - fired; value = e / 1000L; delay(1000L - e % 1000L) } }
+    return if (ago < 1L) "" else "  ·  " + stringResource(R.string.timer_ago, Format.countdown(ago * 1000L))
 }
 
 /** A plate as wide as the screen: hard to miss with closed eyes. */
@@ -163,7 +178,7 @@ private fun Pullout(text: String, modifier: Modifier, onDone: () -> Unit) {
             },
         Alignment.Center,
     ) {
-        Words(text, Modifier.padding(start = 70.dp).graphicsLayer { alpha = (1f - x.value * 2.2f).coerceIn(0f, 1f) }.clearAndSetSemantics { }, 16.sp, tracking = 0.6f, halo = true, align = TextAlign.Center)
+        Words(text, Modifier.padding(start = 76.dp, end = 18.dp).graphicsLayer { alpha = (1f - x.value * 2.2f).coerceIn(0f, 1f) }.clearAndSetSemantics { }, 16.sp, tracking = 0.6f, halo = true, align = TextAlign.Center, fit = true)
     }
 }
 
@@ -171,7 +186,7 @@ private fun Pullout(text: String, modifier: Modifier, onDone: () -> Unit) {
 
 /** Three sums, answered on large keys. The alarm is quieter while keys are being pressed. */
 @Composable
-private fun Sums(onDone: () -> Unit) {
+private fun Sums(tight: Boolean, onDone: () -> Unit) {
     val ui = LocalUi.current
     val rnd = remember { java.util.Random() }
     fun next(k: Int): Triple<Int, Int, Boolean> = if (k == 1) Triple(3 + rnd.nextInt(7), 6 + rnd.nextInt(7), true) else Triple(12 + rnd.nextInt(68), 13 + rnd.nextInt(27), false)
@@ -191,9 +206,9 @@ private fun Sums(onDone: () -> Unit) {
     }
     Column(horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.padding(bottom = 10.dp), Arrangement.spacedBy(10.dp)) { for (k in 0..2) { val on = flow(k < done); Box(Modifier.size(12.dp).drawBehind { drawCircle(ui.ink.copy(alpha = 0.45f), style = Stroke(1.5.dp.toPx())); drawCircle(ui.accent, size.minDimension / 2f * on.value.coerceAtLeast(0f)) }) } }
-        Words("${q.first} ${if (q.third) "×" else "+"} ${q.second} = ${typed.ifEmpty { "?" }}", Modifier.graphicsLayer { translationX = shake.value * 18.dp.toPx() }.padding(bottom = 14.dp), 34.sp, tracking = 0.2f, align = TextAlign.Center, halo = true)
-        for (row in listOf("123", "456", "789", " 0<")) Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), Arrangement.spacedBy(10.dp)) {
-            for (c in row) if (c == ' ') Spacer(Modifier.weight(1f)) else Plate({ touch++; typed = if (c == '<') typed.dropLast(1) else if (typed.length < 4) typed + c else typed }, Modifier.weight(1f).height(56.dp), label = if (c == '<') stringResource(R.string.delete) else "$c", cue = Cue.TAP) { lit, _ -> Words(if (c == '<') "\u232B" else "$c", Modifier.clearAndSetSemantics { }, 22.sp, tracking = 0f) { it.material.ink(it, lit.value) } }
+        Words("${q.first} ${if (q.third) "×" else "+"} ${q.second} = ${typed.ifEmpty { "?" }}", Modifier.graphicsLayer { translationX = shake.value * 18.dp.toPx() }.padding(bottom = if (tight) 6.dp else 14.dp), if (tight) 28.sp else 34.sp, tracking = 0.2f, align = TextAlign.Center, halo = true)
+        for (row in listOf("123", "456", "789", " 0<")) Row(Modifier.fillMaxWidth().padding(vertical = if (tight) 3.dp else 5.dp), Arrangement.spacedBy(10.dp)) {
+            for (c in row) if (c == ' ') Spacer(Modifier.weight(1f)) else Plate({ touch++; typed = if (c == '<') typed.dropLast(1) else if (typed.length < 4) typed + c else typed }, Modifier.weight(1f).height(if (tight) 42.dp else 56.dp), label = if (c == '<') stringResource(R.string.delete) else "$c", cue = Cue.TAP) { lit, _ -> Words(if (c == '<') "\u232B" else "$c", Modifier.clearAndSetSemantics { }, 22.sp, tracking = 0f) { it.material.ink(it, lit.value) } }
         }
     }
 }

@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -63,12 +64,16 @@ fun BoxScope.Bedside() {
     var light by rememberSaveable { mutableFloatStateOf(0.10f) }
     DisposableEffect(window) { onDispose { window?.let { w -> w.attributes = w.attributes.also { it.screenBrightness = -1f } } } }
     LaunchedEffect(light) { window?.let { w -> w.attributes = w.attributes.also { it.screenBrightness = 0.004f + 0.5f * light * light } } }
-    // Once round a small ellipse in an hour and a half.
-    LaunchedEffect(room) {
-        var k = 0
+    // Once round a small ellipse in an hour and a half. In a wide window the numerals step up while the controls are there.
+    val up = room.wide && !stage.rest
+    LaunchedEffect(room, up) {
         while (true) {
-            val a = k++ * 2f * PI.toFloat() / 90f
-            with(density) { val x = 14.dp.toPx() * cos(a); val y = 26.dp.toPx() * sin(a * 2f); stage.scene.box = HeroBox(34.dp.toPx() + x, room.h.toPx() * (if (room.wide) 0.16f else 0.24f) + y, room.w.toPx() - 34.dp.toPx() + x, room.h.toPx() * (if (room.wide) 0.84f else 0.70f) + y) }
+            val a = (SystemClock.elapsedRealtime() / 60_000L % 90L) * 2f * PI.toFloat() / 90f
+            with(density) {
+                val x = 14.dp.toPx() * cos(a); val y = (if (up) 0f else 26.dp.toPx()) * sin(a * 2f); val h = room.h.toPx()
+                val top = if (up) 0.07f else if (room.wide) 0.16f else 0.24f; val end = if (up) 1f - (room.bottom + 124.dp) / room.h else if (room.wide) 0.84f else 0.70f
+                stage.scene.box = HeroBox(34.dp.toPx() + x, h * top + y, room.w.toPx() - 34.dp.toPx() + x, h * end + y)
+            }
             delay(60_000L)
         }
     }
@@ -81,21 +86,24 @@ fun BoxScope.Bedside() {
     val until by Sound.sleepUntil.collectAsState()
     Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { stage.wake() } }) {
         if (a.value > 0.01f) Column(
-            Modifier.align(Alignment.BottomCenter).widthIn(max = 520.dp).fillMaxWidth().graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 30.dp.toPx() }
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth().graphicsLayer { alpha = a.value; translationY = (1f - a.value) * 30.dp.toPx() }
                 .drawBehind { drawRect(Brush.verticalGradient(listOf(ui.base.copy(alpha = 0f), ui.base.copy(alpha = 0.8f)))) }
-                .padding(start = 24.dp, end = 24.dp, bottom = room.bottom + 18.dp, top = 30.dp),
+                .padding(start = 24.dp, end = 24.dp, bottom = room.bottom + if (room.wide) 4.dp else 18.dp, top = if (room.wide) 12.dp else 30.dp)
+                .wrapContentWidth(Alignment.CenterHorizontally).widthIn(max = if (room.wide) 860.dp else 520.dp).fillMaxWidth(),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             val left = if (until > 0L) { now(30_000L); until - SystemClock.elapsedRealtime() } else 0L
             Words(if (until > 0L) stringResource(R.string.sleep_fades, Format.span(left)) else stringResource(R.string.sleep_sounds), size = 12.sp, tracking = 1.1f, align = TextAlign.Center) { it.ink.copy(alpha = 0.85f) }
-            Row(Modifier.fillMaxWidth().padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
+            val sleep: @Composable (Modifier) -> Unit = { mod -> Row(mod.padding(vertical = 12.dp), Arrangement.spacedBy(8.dp)) {
                 for (m in intArrayOf(0, 15, 30, 60, 480)) {
                     val on = if (m == 0) until == 0L else until > 0L && left <= m * 60_000L && left > when (m) { 15 -> 0; 30 -> 15; 60 -> 30; else -> 60 } * 60_000L
                     Button(if (m == 0) stringResource(R.string.off) else if (m == 480) "8 h" else "$m", { if (m == 0) SleepService.stop(context) else SleepService.start(context, m) }, Modifier.weight(1f), on = on, size = 13.sp, height = 44.dp, pad = 4.dp)
                 }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) { Glyph(Icon.SUN, size = 20.dp) { it.ink.copy(alpha = 0.8f) }; Slide(light, { light = it }, stringResource(R.string.brightness), Modifier.weight(1f).padding(horizontal = 6.dp)) }
-            Button(stringResource(R.string.bedside_leave), { stage.bedside = false; stage.wake() }, Modifier.padding(top = 10.dp), icon = Icon.SUN)
+            } }
+            val shine: @Composable (Modifier) -> Unit = { mod -> Row(mod, verticalAlignment = Alignment.CenterVertically) { Glyph(Icon.SUN, size = 20.dp) { it.ink.copy(alpha = 0.8f) }; Slide(light, { light = it }, stringResource(R.string.brightness), Modifier.weight(1f).padding(horizontal = 6.dp)) } }
+            val leave: @Composable (Modifier) -> Unit = { mod -> Button(stringResource(R.string.bedside_leave), { stage.bedside = false; stage.wake() }, mod, icon = Icon.SUN) }
+            if (room.wide) Row(verticalAlignment = Alignment.CenterVertically) { sleep(Modifier.weight(1.5f)); shine(Modifier.weight(1f).padding(horizontal = 14.dp)); leave(Modifier) }
+            else { sleep(Modifier.fillMaxWidth()); shine(Modifier); leave(Modifier.padding(top = 10.dp)) }
         }
     }
 }

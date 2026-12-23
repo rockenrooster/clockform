@@ -21,6 +21,7 @@ import java.io.File
 object Updates {
     private const val PREFS = "updates"
     private const val KEY_AUTO = "check_on_launch"
+    private const val KEY_SEEN = "seen_build"
 
     /** False for local builds: they have no build number to compare and never ask GitHub. */
     val enabled: Boolean get() = BuildConfig.BUILD_NUMBER > 0
@@ -55,6 +56,21 @@ object Updates {
             { Installer.verify(app, it) }, System::currentTimeMillis, scope,
         ).also { current = it }
     }
+
+    /** True once after a newer build has taken the place of an older one. */
+    fun justUpdated(context: Context): Boolean {
+        if (!enabled) return false
+        updater(context)
+        val p = prefs ?: return false
+        val seen = p.getInt(KEY_SEEN, 0)
+        if (seen == BuildConfig.BUILD_NUMBER) return false
+        p.edit().putInt(KEY_SEEN, BuildConfig.BUILD_NUMBER).apply()
+        // Builds before 6 left no trace; the package manager knows whether this was the first installation.
+        return seen > 0 || try { context.packageManager.getPackageInfo(context.packageName, 0).let { it.firstInstallTime != it.lastUpdateTime } } catch (_: Exception) { false }
+    }
+
+    /** The page of this build on GitHub: its list of changes. */
+    val page: String get() = "https://github.com/${BuildConfig.REPO}/releases/tag/build-${BuildConfig.BUILD_NUMBER}"
 
     /** The activity resumed: the launch check (rate-limited by the updater). */
     fun onResume(context: Context) {

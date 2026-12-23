@@ -113,6 +113,11 @@ object TimerController {
         if (wasRinging) RingService.endTimerQuietly(id)
     }
 
+    /** Undo of [remove]. A timer whose end has passed meanwhile rings at once. */
+    fun restore(t: TimerSnapshot) {
+        if (initialized) commit(book.restore(t))
+    }
+
     fun rename(id: Int, label: String) {
         if (initialized) commit(book.rename(id, label))
     }

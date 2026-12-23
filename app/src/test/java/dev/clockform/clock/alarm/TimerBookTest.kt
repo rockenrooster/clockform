@@ -116,6 +116,20 @@ class TimerBookTest {
         assertEquals(a, b.focusedId)
     }
 
+    @Test fun aRemovedTimerComesBackAsItWas() {
+        val (b0, a) = empty().create(60_000L, "Tea", true, now)
+        val (b1, b) = b0.create(90_000L, "Eggs", true, now)
+        val tea = b1[a]!!
+        val back = b1.remove(a).restore(tea)
+        assertEquals(listOf(a, b), back.timers.map { it.id })
+        assertEquals(tea, back[a])
+        assertEquals(a, back.focusedId)
+        // Also the only one: the idle slot that took its place makes room again.
+        val alone = b0.remove(a).restore(tea)
+        assertEquals(listOf(tea), alone.timers)
+        assertEquals(back, back.restore(tea)) // twice changes nothing
+    }
+
     @Test fun silenceResetsRungTimersToIdle() {
         val (b, a) = empty().create(min, "", true, now)
         val s = b.fire(now + min).first.silenceRung(listOf(a))

@@ -32,6 +32,8 @@ object Notifications {
     const val CHANNEL_INTERVAL = "interval"
 
     internal const val ID_RING = 1
+    /** The ring notification's second number (RingService.post). */
+    internal const val ID_RING_NEXT = 5
     /** The single-timer build's notification id (only cancelled now). */
     private const val ID_TIMER_LEGACY = 2
     private const val TAG_TIMER = "timer"
@@ -186,18 +188,22 @@ object Notifications {
     internal fun timerName(context: Context, t: TimerSnapshot): String =
         t.label.ifBlank { context.getString(R.string.timer_running, TimeText.duration(t.durationMs)) }
 
+    /** "Round 2 of 8", "Rest 2 of 8". */
+    private fun stepName(context: Context, t: TimerSnapshot): String =
+        context.getString(if (t.isRest) R.string.hero_rest else R.string.hero_round, t.round, t.rounds).replaceFirstChar { it.titlecase() }
+
     /** Keeps timer [s]'s notification in step with it: a live countdown while it runs; paused or done, it leaves the shade. */
     internal fun updateTimer(context: Context, s: TimerSnapshot, endWall: Long) {
         if (s.state != TimerSnapshot.State.RUNNING) {
             cancelTimer(context, s.id)
             return
         }
-        val n = timerBuilder(context, s, s.label.ifBlank { context.getString(R.string.timer_title) })
+        val n = timerBuilder(context, s, if (s.isInterval) s.label.ifBlank { context.getString(R.string.intervals) } else timerName(context, s))
             .setWhen(endWall)
             .setShowWhen(true)
             .setUsesChronometer(true)
             .setChronometerCountDown(true)
-            .setContentText(context.getString(R.string.timer_running, TimeText.duration(s.durationMs)))
+            .setContentText(if (s.isInterval) stepName(context, s) else context.getString(R.string.timer_ends, TimeText.clockAt(context, endWall)))
             .addAction(timerAction(context, R.string.action_pause, AlarmReceiver.ACTION_TIMER_PAUSE, AlarmScheduler.REQ_TIMER_PAUSE_BASE, s.id))
             .addAction(timerAction(context, R.string.action_add_minute, AlarmReceiver.ACTION_TIMER_ADD_MINUTE, AlarmScheduler.REQ_TIMER_ADD_BASE, s.id))
             .addAction(timerAction(context, R.string.action_reset, AlarmReceiver.ACTION_TIMER_RESET, AlarmScheduler.REQ_TIMER_RESET_BASE, s.id))
@@ -272,8 +278,8 @@ object Notifications {
     internal fun postInterval(context: Context, t: TimerSnapshot) {
         val n = Notification.Builder(context, CHANNEL_INTERVAL)
             .setSmallIcon(R.drawable.ic_stat_timer)
-            .setContentTitle(context.getString(if (t.isRest) R.string.hero_rest else R.string.hero_round, t.round, t.rounds))
-            .setContentText(timerName(context, t))
+            .setContentTitle(stepName(context, t))
+            .setContentText(listOf(t.label, TimeText.duration(t.durationMs)).filter { it.isNotBlank() }.joinToString("  ·  "))
             .setCategory(Notification.CATEGORY_ALARM)
             .setVisibility(Notification.VISIBILITY_PUBLIC)
             .setAutoCancel(true)

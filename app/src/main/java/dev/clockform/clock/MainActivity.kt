@@ -16,6 +16,8 @@ import androidx.compose.ui.platform.AndroidUiDispatcher
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.lifecycle.lifecycleScope
 import dev.clockform.clock.alarm.AlarmScheduler
+import dev.clockform.clock.alarm.RingActivity
+import dev.clockform.clock.alarm.RingState
 import dev.clockform.clock.audio.Sound
 import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.SceneState
@@ -71,8 +73,8 @@ class MainActivity : ComponentActivity() {
         lifecycleScope.launch { SettingsStore.state.map { it.keepScreenOn }.distinctUntilChanged().collect { if (it) window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) else window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON) } }
         lifecycleScope.launch { SettingsStore.state.map { Worlds.now(it) }.distinctUntilChanged().collect { ClockWidget.refresh(this@MainActivity) } }
         setContent {
-            CompositionLocalProvider(LocalGate provides rememberGate(stage)) { StageScreen(stage) { AndroidView({ world.view }, Modifier.fillMaxSize()) } }
-            UpdateDriver()
+            Tools.Sized { CompositionLocalProvider(LocalGate provides rememberGate(stage)) { StageScreen(stage) { AndroidView({ world.view }, Modifier.fillMaxSize()) } } }
+            UpdateDriver(stage)
         }
         window.decorView.post { Shortcuts.publish(this) }
     }
@@ -89,7 +91,11 @@ class MainActivity : ComponentActivity() {
     }
 
     // The world lives as long as it can be seen: also behind a system dialog and beside another app.
-    override fun onStart() { super.onStart(); world.resume(); Conductor.start(stage.scene) }
+    override fun onStart() {
+        super.onStart(); world.resume(); Conductor.start(stage.scene)
+        // Whoever opens the app while something rings wants to stop it.
+        if (RingState.session.value != null && !RingActivity.visible) startActivity(Intent(this, RingActivity::class.java))
+    }
     override fun onStop() { Conductor.stop(); world.pause(); super.onStop() }
 
     override fun onResume() {

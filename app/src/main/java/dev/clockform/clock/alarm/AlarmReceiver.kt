@@ -78,6 +78,7 @@ class AlarmReceiver : BroadcastReceiver() {
 
             else -> Log.w(TAG, "unknown action ${intent.action}")
         }
+        JsonFile.settle()
     }
 
     private fun idsOf(intent: Intent): List<Int> =

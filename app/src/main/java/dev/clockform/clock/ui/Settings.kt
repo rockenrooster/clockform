@@ -6,6 +6,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.icu.util.TimeZone
+import android.media.AudioManager
 import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -21,10 +22,13 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -32,6 +36,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -41,12 +46,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.clockform.clock.BuildConfig
 import dev.clockform.clock.R
+import dev.clockform.clock.audio.Sound
+import dev.clockform.clock.core.AlarmTone
 import dev.clockform.clock.core.Cue
 import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.Quality
 import dev.clockform.clock.core.Settings
 import dev.clockform.clock.core.SettingsStore
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 private fun change(f: (Settings) -> Settings) = SettingsStore.update(f)
@@ -59,7 +70,9 @@ fun ColumnScope.SettingsSheet() {
     val scroll = rememberScrollState()
     Column(Modifier.weight(1f).edges(10.dp, 30.dp).verticalScroll(scroll).padding(horizontal = 24.dp).padding(bottom = 48.dp)) {
         Needs()
-        UpdateSection()
+        // On top while there is something to get; found meanwhile, it stays where the finger is.
+        val waiting = updateWaiting(); val news = remember { waiting }
+        if (news) UpdateSection()
 
         Heading(stringResource(R.string.set_clock), icon = Icon.CLOCK)
         Item(stringResource(R.string.set_24h))
@@ -69,10 +82,11 @@ fun ColumnScope.SettingsSheet() {
         Item(stringResource(R.string.world_clock), if (s.cities.isEmpty()) stringResource(R.string.cities_none) else s.cities.joinToString(", ") { cityName(it) }, onClick = { stage.open(Panel.CITIES) }) { Glyph(Icon.RIGHT, size = 18.dp) { it.dim.copy(alpha = 1f) } }
 
         Heading(stringResource(R.string.sound), icon = Icon.SOUND)
+        AlarmLevel()
         Level(stringResource(R.string.set_volume), s.masterVolume) { v -> change { it.copy(masterVolume = v) } }
         Level(stringResource(R.string.set_volume_ui), s.uiVolume) { v -> change { it.copy(uiVolume = v) } }
         Item(stringResource(R.string.set_ambient), stringResource(R.string.set_ambient_hint)) { Toggle(s.ambientOn, { v -> change { it.copy(ambientOn = v) } }, stringResource(R.string.set_ambient)) }
-        if (s.ambientOn) Level(stringResource(R.string.set_volume_ambient), s.ambientVolume) { v -> change { it.copy(ambientVolume = v) } }
+        if (s.ambientOn) Level(stringResource(R.string.volume), s.ambientVolume, said = stringResource(R.string.set_volume_ambient)) { v -> change { it.copy(ambientVolume = v) } }
         Item(stringResource(R.string.set_tick)) { Toggle(s.clockTick, { v -> change { it.copy(clockTick = v) } }, stringResource(R.string.set_tick)) }
         Item(stringResource(R.string.set_chime), stringResource(R.string.set_chime_hint)) { Toggle(s.hourChime, { v -> change { it.copy(hourChime = v) } }, stringResource(R.string.set_chime)) }
 
@@ -101,6 +115,7 @@ fun ColumnScope.SettingsSheet() {
             try { widgets.requestPinAppWidget(ComponentName(context, dev.clockform.clock.extras.ClockWidget::class.java), null, null) } catch (_: RuntimeException) { }
         }) { Glyph(Icon.PLUS, size = 18.dp) { it.dim.copy(alpha = 1f) } }
 
+        if (!news) UpdateSection()
         Heading(stringResource(R.string.set_about), icon = Icon.HEART)
         Item("ClockForm ${BuildConfig.VERSION_NAME}", stringResource(R.string.about_line))
         Item(stringResource(R.string.about_intro), onClick = { stage.close(quiet = true); stage.go(Mode.CLOCK, quiet = true); change { it.copy(introduced = false) } }) { Glyph(Icon.RIGHT, size = 18.dp) { it.dim.copy(alpha = 1f) } }
@@ -111,14 +126,41 @@ fun ColumnScope.SettingsSheet() {
 internal fun Context.go(i: Intent) { runCatching { startActivity(i) } }
 
 @Composable
-private fun Level(name: String, value: Float, onDone: () -> Unit = { Fx.cue(Cue.TAP) }, onChange: (Float) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
+private fun Level(name: String, value: Float, onDone: () -> Unit = { Fx.cue(Cue.TAP) }, said: String = name, onChange: (Float) -> Unit) = Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
     Words(name, Modifier.width(118.dp), 15.sp, caps = false, lines = 2)
-    Slide(value, onChange, name, Modifier.weight(1f), onDone = onDone)
+    Slide(value, onChange, said, Modifier.weight(1f), onDone = onDone)
+}
+
+/** The phone's own alarm volume: alarms and timers ring with it, whatever the app's sounds are set to. Letting go plays a little of it. */
+@Composable
+private fun AlarmLevel() {
+    val context = LocalContext.current; val am = remember { context.getSystemService(AudioManager::class.java) }; val scope = rememberCoroutineScope()
+    val top = remember { am.getStreamMaxVolume(AudioManager.STREAM_ALARM).coerceAtLeast(1) }; val least = remember { am.getStreamMinVolume(AudioManager.STREAM_ALARM) }
+    var v by remember { mutableIntStateOf(am.getStreamVolume(AudioManager.STREAM_ALARM)) }
+    // Others change it too: the volume keys, the warning above, Android's own settings.
+    LaunchedEffect(Unit) { while (true) { v = am.getStreamVolume(AudioManager.STREAM_ALARM); delay(400) } }
+    val sample = remember { arrayOfNulls<Job>(1) }
+    DisposableEffect(Unit) { onDispose { if (sample[0]?.isActive == true) Sound.stopPreview() } }
+    Level(stringResource(R.string.set_volume_alarm), v / top.toFloat(), {
+        sample[0]?.cancel()
+        sample[0] = scope.launch { Sound.previewTone(AlarmTone.of(SettingsStore.value.style)); delay(2600); Sound.stopPreview() }
+    }) { x ->
+        val i = (x * top).roundToInt().coerceIn(least, top)
+        if (i != v) runCatching { am.setStreamVolume(AudioManager.STREAM_ALARM, i, 0); v = i }
+    }
 }
 
 // ---------------------------------------------------------------- cities
 
-private class City(val zone: String, val name: String, val country: String)
+private class City(val zone: String, val name: String, val country: String) {
+    /** What is searched: without accents, so that "Sao Paulo" and "Zurich" are found. */
+    val plain = plain("$name $country")
+}
+
+private fun plain(s: String) = java.text.Normalizer.normalize(s, java.text.Normalizer.Form.NFD).replace(Regex("\\p{Mn}+"), "").lowercase()
+
+/** Offered first, before anything is typed. */
+private val often = listOf("America/New_York", "America/Los_Angeles", "Europe/London", "Europe/Paris", "Europe/Berlin", "Asia/Dubai", "Asia/Kolkata", "Asia/Singapore", "Asia/Shanghai", "Asia/Tokyo", "Australia/Sydney", "America/Sao_Paulo")
 
 private fun cities(): List<City> {
     val names = android.icu.text.TimeZoneNames.getInstance(java.util.Locale.getDefault())
@@ -138,17 +180,24 @@ fun ColumnScope.CitiesSheet() {
     val at = now(60_000L); val h24 = SettingsStore.is24h()
     Title(stringResource(R.string.world_clock)) { Button(stringResource(R.string.done), { stage.close() }, icon = Icon.CHECK, on = true, cue = null) }
     Field(ask, { ask = it }, stringResource(R.string.cities_search), Modifier.padding(horizontal = 20.dp), Icon.SEARCH)
-    val found = remember(all, ask, s.cities) {
-        val q = ask.trim()
-        val chosen = if (q.isEmpty()) s.cities.mapNotNull { c -> all.firstOrNull { it.zone == c } } else emptyList()
-        chosen + all.filter { it !in chosen && (q.isEmpty() || it.name.contains(q, true) || it.country.contains(q, true)) }
-    }
-    LazyColumn(Modifier.weight(1f).edges(12.dp, 24.dp), contentPadding = PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 40.dp)) {
-        items(found, key = { it.zone }) { c ->
+    val q = plain(ask.trim())
+    // The chosen ones and those many people look for, then all the others; or whatever matches. What is touched now stays
+    // where it is and gets its tick; it moves to the top the next time.
+    val chosen = remember { s.cities }
+    val near = remember(all, q) { if (q.isNotEmpty()) emptyList() else (chosen + (often - TimeZone.getDefault().id)).distinct().mapNotNull { z -> all.firstOrNull { it.zone == z } } }
+    val found = remember(all, q, near) { if (q.isEmpty()) all - near.toSet() else all.filter { it.plain.contains(q) }.sortedBy { !it.plain.startsWith(q) } }
+    if (q.isNotEmpty() && all.isNotEmpty() && found.isEmpty()) Words(stringResource(R.string.cities_nothing), Modifier.padding(horizontal = 24.dp, vertical = 20.dp), 14.sp, caps = false, plain = true, lines = 3) { it.dim.copy(alpha = 1f) }
+    val list = rememberLazyListState()
+    LaunchedEffect(q) { list.scrollToItem(0) }
+    LazyColumn(Modifier.weight(1f).edges(12.dp, 24.dp), list, PaddingValues(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 40.dp)) {
+        fun LazyListScope.places(some: List<City>) = items(some, key = { it.zone }) { c ->
             val on = c.zone in s.cities; val z = java.util.TimeZone.getTimeZone(c.zone)
             Item(c.name, listOf(c.country, Format.clockText(at, h24, z)).filter { it.isNotEmpty() }.joinToString("  ·  "), Modifier.animateItem(), onClick = {
                 change { it.copy(cities = if (on) it.cities - c.zone else it.cities + c.zone) }; Fx.cue(if (on) Cue.TOGGLE_OFF else Cue.TOGGLE_ON, 0.8f)
             }) { val lit = flow(on, 0.5f, 400f); Glyph(if (on) Icon.CHECK else Icon.PLUS, size = 20.dp) { androidx.compose.ui.graphics.lerp(it.dim.copy(alpha = 0.8f), it.accent, lit.value.coerceIn(0f, 1f)) } }
         }
+        places(near)
+        if (near.isNotEmpty()) item("all") { Heading(stringResource(R.string.cities_all), Modifier.animateItem()) }
+        places(found)
     }
 }

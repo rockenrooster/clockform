@@ -2,6 +2,7 @@ package dev.clockform.clock.ui
 
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -32,6 +34,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
@@ -66,6 +69,15 @@ fun Modifier.edges(top: Dp = 18.dp, bottom: Dp = 28.dp): Modifier = graphicsLaye
     if (bottom > 0.dp) drawRect(Brush.verticalGradient(listOf(Color.Black, Color.Transparent), size.height - bottom.toPx(), size.height), blendMode = BlendMode.DstIn)
 }
 
+/** A row that goes on beyond its ends fades out there, on each side only as long as there is more. */
+fun Modifier.sides(s: ScrollState, w: Dp = 30.dp): Modifier = graphicsLayer { compositingStrategy = if (s.maxValue in 1 until Int.MAX_VALUE) CompositingStrategy.Offscreen else CompositingStrategy.Auto }.drawWithContent {
+    drawContent()
+    if (s.maxValue !in 1 until Int.MAX_VALUE) return@drawWithContent
+    val f = w.toPx(); val l = (s.value / f).coerceIn(0f, 1f); val r = ((s.maxValue - s.value) / f).coerceIn(0f, 1f)
+    if (l > 0f) drawRect(Brush.horizontalGradient(listOf(Color.Black.copy(alpha = 1f - l), Color.Black), 0f, f), size = Size(f, size.height), blendMode = BlendMode.DstIn)
+    if (r > 0f) drawRect(Brush.horizontalGradient(listOf(Color.Black, Color.Black.copy(alpha = 1f - r)), size.width - f, size.width), Offset(size.width - f, 0f), Size(f, size.height), blendMode = BlendMode.DstIn)
+}
+
 /** What a new alarm starts as: tomorrow morning, or an hour from now during the day. */
 fun freshAlarm(): Alarm {
     val c = Calendar.getInstance(); val h = c.get(Calendar.HOUR_OF_DAY)
@@ -87,23 +99,30 @@ fun BoxScope.AlarmPage() {
     val stage = LocalStage.current; val room = LocalRoom.current; val ui = LocalUi.current
     val alarms by AlarmRepository.alarms.collectAsState()
     val list = rememberLazyListState(); val opened = remember { android.os.SystemClock.uptimeMillis() }
-    val rows = if (room.wide) 420.dp else (room.h * 0.43f)
+    val add = @Composable { m: Modifier ->
+        val turn = flow(stage.panel == Panel.ALARM)
+        RoundButton(Icon.PLUS, stringResource(R.string.alarm_new), { stage.edit(freshAlarm()) }, m, 66.dp, on = true, t = { turn.value })
+    }
     Controls(Mode.ALARM) {
-        Box(Modifier.fillMaxWidth().height(if (alarms.isEmpty()) 236.dp else minOf(rows, (82 * alarms.size + 96).dp)), Alignment.BottomCenter) {
-            if (alarms.isEmpty()) Column(
-                Modifier.align(Alignment.TopCenter).padding(horizontal = 24.dp).widthIn(max = 420.dp).fillMaxWidth().arrive(1).drawBehind { with(ui.material) { plate(ui, corner(size.height).coerceAtMost(24.dp.toPx()), 0f, 0f) } }.padding(horizontal = 24.dp, vertical = 24.dp),
+        if (alarms.isEmpty()) {
+            Column(
+                Modifier.padding(horizontal = 24.dp).widthIn(max = 420.dp).fillMaxWidth().arrive(1).drawBehind { with(ui.material) { plate(ui, corner(size.height).coerceAtMost(24.dp.toPx()), 0f, 0f) } }.padding(horizontal = 24.dp, vertical = 24.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Words(stringResource(R.string.alarms_none), size = 19.sp, align = TextAlign.Center, fit = true)
                 Words(stringResource(R.string.alarms_none_hint), Modifier.padding(top = 10.dp), 15.sp, caps = false, plain = true, align = TextAlign.Center, lines = 3) { it.ink.copy(alpha = 0.86f) }
             }
-            else LazyColumn(Modifier.fillMaxSize().edges(12.dp, 56.dp), list, PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 88.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                itemsIndexed(alarms, key = { _, a -> a.id }) { i, a -> AlarmRow(a, Modifier.animateItem(placementSpec = spring(0.8f, 320f)).arrive(i, since = if (i > 4) opened else 0L)) }
+            add(Modifier.padding(top = 18.dp, bottom = 10.dp))
+        } else {
+            // Room for the rows there are, as far as the numerals can spare it.
+            val rows: @Composable (Modifier) -> Unit = { m ->
+                LazyColumn(m.edges(12.dp, 20.dp), list, PaddingValues(start = 16.dp, end = if (room.wide) 0.dp else 16.dp, top = 12.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    itemsIndexed(alarms, key = { _, a -> a.id }) { i, a -> AlarmRow(a, Modifier.animateItem(placementSpec = spring(0.8f, 320f)).arrive(i, since = if (i > 4) opened else 0L)) }
+                }
             }
-            val turn = flow(stage.panel == Panel.ALARM)
-            // A note ("Alarm deleted") appears where the button is: it steps up.
-            val lift = flow(stage.note != null && !room.wide, 0.7f, 340f)
-            RoundButton(Icon.PLUS, stringResource(R.string.alarm_new), { stage.edit(freshAlarm()) }, Modifier.padding(bottom = 10.dp).graphicsLayer { translationY = -lift.value * 64.dp.toPx() }, 66.dp, on = true, t = { turn.value })
+            val all = (84 * alarms.size + 18).dp
+            if (room.wide) Row(Modifier.fillMaxWidth().height(all), Arrangement.spacedBy(14.dp), Alignment.CenterVertically) { rows(Modifier.weight(1f).fillMaxHeight()); add(Modifier) }
+            else { rows(Modifier.fillMaxWidth().height(minOf(room.h * 0.36f, all))); add(Modifier.padding(top = 4.dp, bottom = 10.dp)) }
         }
     }
 }
@@ -132,7 +151,8 @@ private fun AlarmRow(a: Alarm, modifier: Modifier) {
                 }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     if (snoozed) Glyph(Icon.SNOOZE, Modifier.padding(end = 6.dp), 13.dp) { it.accent }
-                    Words(sub, Modifier.weight(1f, false), 12.sp, tracking = 0.4f, fit = false) { if (snoozed || skipping) it.accent else it.ink.copy(alpha = 0.80f) }
+                    // When it rings comes first; the label takes what is left.
+                    Words(sub, size = 12.sp, tracking = 0.4f) { if (snoozed || skipping) it.accent else it.ink.copy(alpha = 0.80f) }
                     if (a.label.isNotEmpty()) Words("  ·  " + a.label, Modifier.weight(1f, false), 12.sp, caps = false, plain = true) { it.ink.copy(alpha = 0.80f) }
                     if (a.dawnMinutes > 0) Glyph(Icon.SUN, Modifier.padding(start = 8.dp), 13.dp) { it.accent }
                     if (a.task == WakeTask.SHAKE) Glyph(Icon.SHAKE, Modifier.padding(start = 6.dp), 13.dp) { it.accent }

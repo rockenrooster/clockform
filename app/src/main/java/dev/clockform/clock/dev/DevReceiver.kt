@@ -27,7 +27,7 @@ import java.util.Calendar
  * Remote control for development (debug and staging builds; only the shell may send it):
  *   adb shell am broadcast -n dev.clockform.clock.debug/dev.clockform.clock.dev.DevReceiver --es do "style SUMI; mode TIMER; at 10:08:42"
  * Commands: style, mode, quality, at HH:MM:SS (freeze), at off, shift <ms>, reload, scale <0..1>, stats on|off, tilt x y,
- * turn land|port|free (this activity only), mute on|off (kept), open <panel>, bedside on|off, settle, alarm <s> [task] [style], sunrise [style], ask <timer|alarm|snooze|dismiss|stop|bedside|new> …, clear, ring <0..1>, veil <0..1>, night <0..1>, timer <fraction left> (a pretend timer), watch <seconds>, tap x y, seconds on|off.
+ * turn land|port|free (this activity only), room <zoom> [font] (as on a phone that much smaller, with that much larger type), mute on|off (kept), open <panel>, bedside on|off, settle, alarm <s> [task] [style], sunrise [style], ask <timer|alarm|snooze|dismiss|stop|bedside|new> …, clear, ring <0..1>, veil <0..1>, night <0..1>, timer <fraction left> (a pretend timer), watch <seconds>, tap x y, seconds on|off.
  */
 class DevReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
@@ -87,6 +87,7 @@ class DevReceiver : BroadcastReceiver() {
             "timer" -> TimeBus.timer = if (f(1) <= 0f) TimerSnapshot() else TimerSnapshot(1, "", TimerSnapshot.State.PAUSED, 300_000L, 0L, (300_000L * f(1)).toLong())
             "watch" -> TimeBus.stopwatch = TimeBus.stopwatch.copy(accumulatedMs = (f(1) * 1000).toLong())
             "tap" -> { s?.touch(f(1), f(2), 0); s?.touch(f(1), f(2), 2) }
+            "room" -> { Tools.zoom = f(1).coerceIn(0.5f, 2f); Tools.font = if (a.size > 2) f(2) else 1f }
             "seconds" -> s?.showSeconds = a.getOrNull(1) != "off"
         }
     }

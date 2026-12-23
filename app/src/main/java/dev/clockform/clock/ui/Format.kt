@@ -15,9 +15,9 @@ import kotlin.math.abs
 
 /** Times and lengths in words and figures, the way the phone's language writes them. */
 object Format {
-    /** "7:05" and "AM", or "07:05" and "". */
+    /** "7:05" and "AM", or "7:05" and "". No time in the app has a zero in front. */
     fun clock(hour: Int, minute: Int, h24: Boolean): Pair<String, String> =
-        if (h24) "%02d:%02d".format(hour, minute) to "" else "%d:%02d".format(if (hour % 12 == 0) 12 else hour % 12, minute) to java.text.DateFormatSymbols.getInstance().amPmStrings[if (hour < 12) 0 else 1]
+        if (h24) "%d:%02d".format(hour, minute) to "" else "%d:%02d".format(if (hour % 12 == 0) 12 else hour % 12, minute) to java.text.DateFormatSymbols.getInstance().amPmStrings[if (hour < 12) 0 else 1]
 
     fun clockAt(ms: Long, h24: Boolean, zone: TimeZone = TimeZone.getDefault()): Pair<String, String> { val c = Calendar.getInstance(zone).apply { timeInMillis = ms }; return clock(c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), h24) }
     fun clockText(ms: Long, h24: Boolean, zone: TimeZone = TimeZone.getDefault()): String = clockAt(ms, h24, zone).let { if (it.second.isEmpty()) it.first else "${it.first} ${it.second}" }
@@ -25,8 +25,8 @@ object Format {
     /** "4:59", "1:02:03"; rounded up, as countdowns read. */
     fun countdown(ms: Long): String { val t = (ms.coerceAtLeast(0L) + 999L) / 1000L; val h = t / 3600; val m = t / 60 % 60; val s = t % 60; return if (h > 0) "%d:%02d:%02d".format(h, m, s) else "%d:%02d".format(m, s) }
 
-    /** "02:07.45", "1:02:07.45". */
-    fun split(ms: Long): String { val t = ms.coerceAtLeast(0L); val h = t / 3_600_000; val m = t / 60_000 % 60; val s = t / 1000 % 60; val c = t / 10 % 100; return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, s, c) else "%02d:%02d.%02d".format(m, s, c) }
+    /** "2:07.45", "1:02:07.45". */
+    fun split(ms: Long): String { val t = ms.coerceAtLeast(0L); val h = t / 3_600_000; val m = t / 60_000 % 60; val s = t / 1000 % 60; val c = t / 10 % 100; return if (h > 0) "%d:%02d:%02d.%02d".format(h, m, s, c) else "%d:%02d.%02d".format(m, s, c) }
 
     fun delta(ms: Long): String { val a = abs(ms); return (if (ms < 0) "\u2212" else "+") + if (a < 60_000) "%d.%02d".format(a / 1000, a / 10 % 100) else "%d:%02d".format(a / 60_000, a / 1000 % 60) }
 

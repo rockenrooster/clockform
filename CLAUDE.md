@@ -16,7 +16,8 @@ Architecture and the rules alarms depend on: `docs/ARCHITECTURE.md`.
   OpenGL ES 2, which tests `FlatScene`.
 - Phone: `scripts\device.ps1 -Do lock|install|start|home|unlock` (shared with other sessions: its header has the rules).
 - Remote control (debug, staging): `scripts\shot.ps1 -Name x -Do 'style SUMI; mode TIMER; at 10:08:42'`; commands in
-  `dev/DevReceiver.kt` (`mute on` first on a phone; `alarm 20` rings a real alarm in 20 s; `stats on` logs fps, scale and GPU time).
+  `dev/DevReceiver.kt` (`mute on` first on a phone; `alarm 20` rings a real alarm in 20 s; `stats on` logs fps, scale and GPU time;
+  `room 1.23 1.3` lays out as on a small phone with large type).
 - Pictures: `T=<serial> python scripts\snap.py <name> 'style SUMI; open SETTINGS @3' 'tap 540 1200 @1'` makes a contact sheet from a
   device (commands and real touches, refused when ClockForm is not in front); `scripts\preview\sheet.py` does it on the bench.
 - Sounds: `CF_AUDIO_DIR=<dir>` with the unit tests writes WAV files, `scripts/listen.py` draws them.
@@ -27,6 +28,8 @@ Architecture and the rules alarms depend on: `docs/ARCHITECTURE.md`.
 - No downloaded assets: system fonts, stroke glyphs, synthesised audio, shader imagery.
 - Zero per-frame allocations in the GL loop and the audio threads.
 - Raise `CueBank.VERSION` when any cue sounds different.
+- Times always read x:xx without a zero in front (8:05, 5:00, 0:07.45; the owner's rule): `Format`, `clockPattern`, `Numerals`.
+- No endless animations in the interface (they keep all of it drawing); check with `dumpsys gfxinfo`.
 - Shut the emulator down when not testing. Never touch the owner's phones without being asked.
 
 ## Releases and the in-app updater

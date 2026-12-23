@@ -14,6 +14,7 @@ import dev.clockform.clock.R
 import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.TimeBus
 import dev.clockform.clock.core.TimerSnapshot
+import dev.clockform.clock.core.clockPattern
 import dev.clockform.clock.styles.LabelFont
 import java.text.SimpleDateFormat
 import java.util.ArrayList
@@ -35,6 +36,8 @@ internal class Labels(private val context: Context) {
         var oldTex = 0; var oldW = 0; var oldH = 0
         var fade = 1f
         var x = 0f; var y = 0f
+        /** Empty border around the words, for their halo. */
+        var pad = 0f
     }
 
     private val below = Line()
@@ -54,6 +57,7 @@ internal class Labels(private val context: Context) {
         // ---- the line below ----
         val key = when {
             !st.showLabels -> 0
+            st.ringing > 0f && st.mode == Mode.TIMER -> 6
             st.mode == Mode.CLOCK || st.ringing > 0f -> 31 * (31 * f.dateKey + (st.caption?.hashCode() ?: 0)) + 1
             st.mode == Mode.ALARM -> if (f.nextAlarmAt <= 0L) 2 else 31 * minutesLeft(f).toInt() + 3
             st.mode == Mode.TIMER -> timerKey(f)
@@ -72,7 +76,9 @@ internal class Labels(private val context: Context) {
         val tagKey = (if (!n.hasTag) 0 else if (pm) 2 else 1) * 100_003 + (n.tagSize * 2f).toInt() * 31 + f.locale.hashCode()
         if (tagKey != tag.key || fontChanged) { tag.key = tagKey; set(tag, if (n.hasTag) amPm(f.locale, pm) else "", style, n.tagSize, w * 0.3f) }
         step(tag, dt)
-        tag.x = n.tagX; tag.y = n.tagY - tag.h * 0.12f
+        // Beside the figures; where the box ends they come closer instead of leaving it.
+        val right = (st.box?.right ?: (w * 0.94f)) + 4f * density
+        tag.x = min(n.tagX, right - (tag.w - tag.pad)).coerceAtLeast(n.tagX - tag.pad); tag.y = n.tagY - tag.h * 0.12f
     }
 
     private fun step(l: Line, dt: Float) {
@@ -102,7 +108,7 @@ internal class Labels(private val context: Context) {
         if (l.tex != 0) { Gl.deleteTexture(l.oldTex); l.oldTex = l.tex; l.oldW = l.w; l.oldH = l.h; l.tex = 0 }
         l.fade = 0f
         l.text = text
-        l.w = 0; l.h = 0
+        l.w = 0; l.h = 0; l.pad = 0f
         if (text.isEmpty()) return
         paint.typeface = Typeface.create(Typeface.create(font.family, Typeface.NORMAL), font.weight, font.italic)
         paint.textSize = sizePx
@@ -111,6 +117,7 @@ internal class Labels(private val context: Context) {
         if (wide > maxW) paint.textSize = sizePx * maxW / wide
         val m = paint.fontMetrics
         val pad = ceil(sizePx * 0.9f)
+        l.pad = pad
         val w = ceil(paint.measureText(text) + 2 * pad).toInt()
         val h = ceil(m.descent - m.ascent + 2 * pad * 0.6f).toInt()
         val bmp = Bitmap.createBitmap(max(1, w), max(1, h), Bitmap.Config.ALPHA_8)
@@ -132,28 +139,29 @@ internal class Labels(private val context: Context) {
     private fun timerKey(f: Frame): Int {
         val t = f.timer
         val end = if (t.state == TimerSnapshot.State.RUNNING) (f.nowWall + t.remainingAt(f.nowElapsed) + 30_000L) / 60_000L else 0L
-        return 31 * (31 * (31 * timerPhrase(t) + end.toInt()) + t.step) + t.label.hashCode() + if (f.dialMs >= 0L) 7 else 0
+        return 31 * (31 * (31 * timerPhrase(t) + end.toInt()) + t.step) + t.label.hashCode() + if (f.dialMs >= 0L) 7 + (f.state.caption?.hashCode() ?: 0) else 0
     }
 
     private fun text(f: Frame): String {
         val st = f.state
         val l = f.locale
         val s = when {
+            // What has ended is said beside the button that stops it.
+            st.ringing > 0f && st.mode == Mode.TIMER -> ""
             st.mode == Mode.CLOCK || st.ringing > 0f -> {
                 val pattern = DateFormat.getBestDateTimePattern(l, if (st.caption != null) "EEEd" else "EEEEMMMMd")
                 val date = SimpleDateFormat(pattern, l).apply { timeZone = f.zone }.format(Date(f.nowWall))
                 st.caption?.let { "$it  ·  $date" } ?: date
             }
             st.mode == Mode.ALARM -> if (f.nextAlarmAt <= 0L) context.getString(R.string.hero_no_alarm) else context.getString(R.string.hero_alarm_in, span(minutesLeft(f), l))
-            // Dialling a further timer: the name and round of the one that runs do not belong above its time.
-            st.mode == Mode.TIMER && f.dialMs >= 0L && f.timer.state != TimerSnapshot.State.IDLE -> ""
+            // While dialling, the name stands in its field, and what another timer is up to does not belong here.
+            st.mode == Mode.TIMER && f.dialMs >= 0L -> st.caption ?: ""
             st.mode == Mode.TIMER -> {
                 val t = f.timer
                 val what = when {
-                    f.dialMs >= 0L -> ""
                     t.state == TimerSnapshot.State.RUNNING -> {
                         val end = Date(f.nowWall + t.remainingAt(f.nowElapsed))
-                        val pattern = DateFormat.getBestDateTimePattern(l, if (TimeBus.use24h) "Hm" else "hm")
+                        val pattern = clockPattern(l, TimeBus.use24h)
                         context.getString(R.string.hero_ends_at, SimpleDateFormat(pattern, l).apply { timeZone = f.zone }.format(end))
                     }
                     t.state == TimerSnapshot.State.PAUSED -> context.getString(R.string.hero_paused)

@@ -30,6 +30,7 @@ import dev.clockform.clock.core.Pulse
 import dev.clockform.clock.core.SceneState
 import dev.clockform.clock.core.SettingsStore
 import dev.clockform.clock.dev.DevReceiver
+import dev.clockform.clock.dev.Tools
 import dev.clockform.clock.engine.Refresh
 import dev.clockform.clock.engine.WorldHost
 import dev.clockform.clock.haptics.Haptics
@@ -90,7 +91,7 @@ class RingActivity : ComponentActivity() {
         // Decisions are made with the controls, the volume keys or the notification, never by backing out.
         onBackPressedDispatcher.addCallback(this) { }
         val w = WorldHost.of(this, scene).also { world = it }
-        setContent { Screen(w) }
+        setContent { Tools.Sized { Screen(w) } }
     }
 
     override fun onNewIntent(intent: Intent) {

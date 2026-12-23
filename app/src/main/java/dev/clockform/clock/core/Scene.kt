@@ -1,5 +1,7 @@
 package dev.clockform.clock.core
 
+import android.text.format.DateFormat
+import java.util.Locale
 import java.util.TimeZone
 import java.util.concurrent.ConcurrentLinkedQueue
 
@@ -25,6 +27,9 @@ object TimeBus {
     @Volatile var nextAlarmAt: Long = 0L
     @Volatile var use24h: Boolean = false
 }
+
+/** How the phone's language writes a time of day, without a zero in front of the hour: "h:mm a", "H:mm", "H.mm". */
+fun clockPattern(l: Locale, h24: Boolean): String = DateFormat.getBestDateTimePattern(l, if (h24) "Hm" else "hm").replace(Regex("([HhKk])\\1"), "$1")
 
 /**
  * What one scene shows. The host (main thread) writes, the render thread reads every frame and does all smoothing

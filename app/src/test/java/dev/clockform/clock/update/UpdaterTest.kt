@@ -67,9 +67,13 @@ class UpdaterTest {
         assertNull(Updater.parseRelease(latest.replace("\"clockform.apk\"", "\"other.apk\"")))     // no APK
         assertEquals("ab".repeat(32), Updater.parseChecksum("AB".repeat(32) + "  clockform.apk"))
         assertNull(Updater.parseChecksum("not a checksum"))
+        assertEquals("•  Brighter nebula", Updater.notesText(r.notes.replace("(abc1234)", "(`abc1234`)")))
         assertEquals(
-            "ClockForm 1.0.0, build 42.\n\nChanges:\n•  Brighter nebula (abc1234)",
-            Updater.notesText(r.notes.replace("(abc1234)", "(`abc1234`)")),
+            "Timers leave when they stop\n•  A paused timer waits in the app.\n•  Prism is quieter.\n•  A fix",
+            Updater.notesText(
+                "ClockForm 2.0.0, build 5: commit `4c1a30f`, built 2026-12-23 13:57 UTC.\n\n**Install:** open it.\n\n**Signing certificate SHA-256:** `a1`\n\n" +
+                    "**Changes since build-4:**\n- Timers leave when they stop (4c1a30f)\n- A paused timer waits in the app.\n- Prism is quieter.\n\n- A fix (655be29)\n",
+            ),
         )
     }
 

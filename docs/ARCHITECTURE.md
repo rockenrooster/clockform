@@ -87,8 +87,13 @@ The rules that must not break:
 1. `setAlarmClock` for alarms and timers, one entry per timer; everything is stored in device-protected JSON (`JsonFile`, atomic),
    so it works before the first unlock. `BootReceiver` re-derives all triggers after a reboot, an update, a clock or zone change.
    What was due while the phone was off or starting still rings up to 15 minutes late (`AlarmMath.graceAfterStart`).
-2. `RingService` rings, vibrates and times out by itself. `RingActivity` only shows and passes on decisions.
+   `JsonFile` writes on its own thread (a full disk once froze the app for seven seconds); whoever ends right after a change, a
+   broadcast or a service, calls `JsonFile.settle()` first.
+2. `RingService` rings, vibrates and times out by itself. `RingActivity` only shows and passes on decisions; opening the app while
+   something rings leads to it.
 3. If the service may not start, the full-screen notification starts it through the activity (`postRingFallback`).
+   Android opens the full screen, and wakes the display, only for a notification that is *new*: a ring that follows another one
+   (an ignored timer, the morning light) takes the other number (`RingService.post`). Test it with the display off.
 4. A vibration must be renewed or it stops by itself (`Haptics.alarmPulse`).
    If the process dies while an alarm rings, Android hands the same order to a new `RingService` (`START_REDELIVER_INTENT`).
 5. Only one voice is ever heard; overlapping alarms join or queue.
@@ -106,8 +111,16 @@ interface its colours, lettering and `Material` (glass, crystal, metal, ink, fla
 report how far they are pressed and switched on. Colours are read while drawing, so changing worlds does not recompose.
 `Fx` fires sound, touch and a pulse in the world together. Motion scales with `Settings.motion`.
 
+- Nothing in the interface moves for ever. One glow that never stopped kept all of it drawing at 60 fps; rings advance a pixel at
+  a time, glows come to rest. `dumpsys gfxinfo <package> reset`, five seconds, `dumpsys gfxinfo <package>`: a page at rest draws
+  one frame a second.
+- Times read x:xx without a zero in front (8:05, 5:00, 0:07.45), in figures, words, notifications and the widget, in 12 and 24
+  hours: `Numerals`, `Format`, `clockPattern`; `FormatTest` watches over it.
+- A note stands above the controls (`Stage.brink`), never on them; what is removed can be taken back.
+
 ## Development
 
 `scripts/preview` renders worlds in a browser (`node scripts/preview/serve.mjs`, then `/shot?file=...&style=...`) with the same
 shader sources; `check-shaders.py` compiles every shader as the engine assembles it. On a device `DevReceiver` changes worlds,
-freezes the time, shows load statistics and reloads shaders pushed to `files/dev`.
+freezes the time, shows load statistics, reloads shaders pushed to `files/dev` and pretends to be a smaller phone with larger
+type (`room 1.23 1.3`).

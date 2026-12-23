@@ -88,7 +88,7 @@ internal class Numerals {
                     val h24 = at / 60
                     val h12 = if (h24 % 12 == 0) 12 else h24 % 12
                     val hh = if (dev.clockform.clock.core.TimeBus.use24h) h24 else h12
-                    want[0] = if (hh >= 10 || stack || dev.clockform.clock.core.TimeBus.use24h) hh / 10 else -1
+                    want[0] = if (hh >= 10) hh / 10 else -1 // 8:05, never 08:05
                     want[1] = hh % 10
                     want[2] = at % 60 / 10
                     want[3] = at % 60 % 10
@@ -120,7 +120,7 @@ internal class Numerals {
         if (hours > 0) {
             want[0] = if (hours >= 10) hours / 10 else -1; want[1] = hours % 10
             want[2] = m / 10; want[3] = m % 10; want[4] = s / 10; want[5] = s % 10
-        } else { want[0] = m / 10; want[1] = m % 10; want[2] = s / 10; want[3] = s % 10 }
+        } else { want[0] = if (m >= 10) m / 10 else -1; want[1] = m % 10; want[2] = s / 10; want[3] = s % 10 }
     }
 
     private fun layout(hero: HeroSpec, atlas: GlyphAtlas, b: HeroBox, stack: Boolean, small: Boolean, density: Float, proportional: Boolean) {
@@ -157,6 +157,7 @@ internal class Numerals {
             val cx = (b.left + b.right) * 0.5f - shift
             val total = blockH * bigCap + labelRoom
             top = b.top + (bh - total) * hero.rise + if (hero.labelAbove) labelRoom else 0f
+            var hourEnd = cx
             for (g in 0 until groups) {
                 val y0 = top + (g * (1f + hero.leading) + 0.5f) * bigCap
                 val wg = groupWidth(g)
@@ -165,11 +166,12 @@ internal class Numerals {
                     val a = adv(i); if (a <= 0f) continue
                     set(i, px + a * 0.5f * bigCap, y0, bigCap); px += (a + hero.track) * bigCap
                 }
+                if (g == 0) hourEnd = px - hero.track * bigCap
             }
             val right = cx + gw * 0.5f * bigCap + gap * bigCap
             val base = top + blockH * bigCap
             smallFigures(hero, widths, smallDigit, right, base, pointW)
-            tagX = right; tagY = top
+            tagX = hourEnd + gap * bigCap; tagY = top // AM belongs to the hour, also to a narrow one
             centerX = cx; labelX = cx
         } else {
             val colonW = widths[GlyphAtlas.COLON] + 2f * hero.colon

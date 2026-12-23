@@ -3,10 +3,8 @@ package dev.clockform.clock.ui
 import android.content.Intent
 import android.os.SystemClock
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -34,9 +32,11 @@ import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.drawText
 import androidx.compose.ui.text.rememberTextMeasurer
@@ -49,6 +49,7 @@ import dev.clockform.clock.core.Cue
 import dev.clockform.clock.core.Mode
 import dev.clockform.clock.core.Pulse
 import dev.clockform.clock.core.StopwatchSnapshot
+import kotlinx.coroutines.delay
 
 /** What the buttons and the volume keys do to the stopwatch, with everything that belongs to it. */
 object Watch {
@@ -64,19 +65,26 @@ fun BoxScope.StopwatchPage() {
     val zero = !s.running && s.accumulatedMs == 0L
     Controls(Mode.STOPWATCH) {
         if (!LocalUi.current.style.fractions) Hundredths(s)
-        if (s.laps.isNotEmpty()) Laps(s.laps, Modifier.height(if (room.wide) 210.dp else minOf(room.h * 0.30f, (46 * s.laps.size + 24).dp)))
+        // In a wide window the laps get what the buttons leave them.
+        if (s.laps.isNotEmpty()) Laps(s.laps, if (room.wide) Modifier.weight(1f, false) else Modifier.height(minOf(room.h * 0.30f, (46 * s.laps.size + 24).dp)))
         // Once round a minute, like the hand of a real one.
-        val hand = remember { Animatable(0f) }
+        val hand = remember { Animatable(0f) }; val pixel = (60_000f / (with(LocalDensity.current) { 98.dp.toPx() } * 3.14f)).toLong().coerceAtLeast(16L)
         LaunchedEffect(s) {
             fun at(e: Long) = s.elapsedAt(e) % 60_000L / 60_000f
-            if (!s.running) hand.animateTo(at(0L), spring(1f, 300f)) else while (true) { val e = SystemClock.elapsedRealtime(); val f = at(e); hand.snapTo(f); val left = ((1f - f) * 60_000f).toInt().coerceIn(1, 1000); hand.animateTo(f + left / 60_000f, tween(left, easing = LinearEasing)) }
+            if (!s.running) hand.animateTo(at(0L), spring(1f, 300f))
+            // A pixel at a time.
+            else while (true) { hand.snapTo(at(SystemClock.elapsedRealtime())); delay(pixel) }
         }
-        Row(Modifier.fillMaxWidth().padding(top = 14.dp, bottom = 16.dp).arrive(0), Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-            if (s.running) RoundButton(Icon.FLAG, stringResource(R.string.action_lap), Watch::lap, size = 60.dp, cue = null)
-            else RoundButton(Icon.RESET, stringResource(R.string.reset), Watch::reset, size = 60.dp, cue = null, enabled = !zero)
-            BigButton(s.running, stringResource(if (s.running) R.string.action_pause else if (zero) R.string.start else R.string.action_resume), Watch::toggle, ring = { if (zero) -1f else hand.value })
+        // Before the first start there is only one thing to do; the other two buttons come with it.
+        val there = flow(!zero, 0.58f, 260f)
+        fun side(from: Float) = Modifier.graphicsLayer { val v = there.value; alpha = v.coerceIn(0f, 1f); translationX = (1f - v) * from * 60.dp.toPx(); val k = 0.5f + 0.5f * v; scaleX = k; scaleY = k }
+            .then(if (zero) Modifier.clearAndSetSemantics { } else Modifier)
+        Row(Modifier.fillMaxWidth().padding(top = if (room.tight) 6.dp else 14.dp, bottom = if (room.tight) 4.dp else 16.dp).arrive(0), Arrangement.spacedBy(22.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
+            if (s.running) RoundButton(Icon.FLAG, stringResource(R.string.action_lap), Watch::lap, side(1f), size = 60.dp, cue = null)
+            else RoundButton(Icon.RESET, stringResource(R.string.reset), Watch::reset, side(1f), size = 60.dp, cue = null, enabled = !zero)
+            BigButton(s.running, stringResource(if (s.running) R.string.action_pause else if (zero) R.string.start else R.string.action_resume), Watch::toggle, size = if (room.tight) 84.dp else 98.dp, ring = { if (zero) -1f else hand.value })
             val title = stringResource(R.string.mode_stopwatch)
-            RoundButton(Icon.SHARE, stringResource(R.string.share), { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report(title, s.elapsedAt(SystemClock.elapsedRealtime()), s.laps)), null)) }, size = 60.dp, enabled = !zero)
+            RoundButton(Icon.SHARE, stringResource(R.string.share), { context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, report(title, s.elapsedAt(SystemClock.elapsedRealtime()), s.laps)), null)) }, side(-1f), size = 60.dp, enabled = !zero)
         }
     }
 }

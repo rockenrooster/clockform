@@ -120,6 +120,13 @@ data class TimerBook(
         return copy(timers = rest, focusedId = if (focusedId == id) 0 else focusedId, lastDurationMs = last).settled()
     }
 
+    /** Takes [remove] back: the timer as it was (one that ran went on running), in front again. */
+    fun restore(t: TimerSnapshot): TimerBook {
+        if (t.state != State.RUNNING && t.state != State.PAUSED) return this
+        val rest = timers.filter { it.state != State.IDLE }
+        return if (rest.any { it.id == t.id } || rest.size >= MAX_TIMERS) this else copy(timers = (rest + t).sortedBy { it.id }, focusedId = t.id)
+    }
+
     /**
      * Interval timers at the end of a step that is not their last go on with the next one (several, if the phone slept
      * through them). Returns the ids that moved. Call before [fire].

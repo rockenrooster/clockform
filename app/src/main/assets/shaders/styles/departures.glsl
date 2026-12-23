@@ -62,8 +62,8 @@ vec3 world(vec2 P) {
         if (hash1(vec2(beat, seed * 91.0)) > 0.985) t = min(t, fract(uT.z * 0.5) * 2.4);
     }
     // Yellow leaves count: seconds on the clock, what is left on the timer.
-    float lit = 0.0; if (id.y == secRow && uMode.y < 0.5) lit = step(id.x + 0.5, (uMode.x * uClock.z / 60.0 + uMode.z * uTimer.x + uMode.w * fract(uWatch.x / 60.0)) * cols);
-    if (uAlarm.y > 0.0) lit = max(lit, step(0.5, fract((id.x + id.y) * 0.5 + floor(uT.x * 2.0) * 0.5)) * step(abs(id.y - secRow), 0.5));
+    bool free = mod(uAct[18].x, 64.0) < 0.5; float lit = 0.0; if (id.y == secRow && uMode.y < 0.5 && free) lit = step(id.x + 0.5, (uMode.x * uClock.z / 60.0 + uMode.z * uTimer.x + uMode.w * fract(uWatch.x / 60.0)) * cols);
+    if (uAlarm.y > 0.0) lit = max(lit, step(0.5, fract((id.x + id.y) * 0.5 + floor(uT.x * 2.0) * 0.5)) * step(abs(id.y - (free ? secRow : mod(uAct[6].x, 64.0) < 0.5 ? heroBot : -9.0)), 0.5)); // under the figures, where no words stand
     if (lit > 0.0 || t < 1.0 || L.x > 0.5 || L.y > 0.5) {
         vec2 hs = vec2(0.90, 0.93), wall = texture(b_wall, Q / uOut.xy).rg; float upper = step(0.0, f.y), lod = clamp(log2(uPx * 72.0 / cell.x * 0.8), 0.0, 4.0), in_ = fill(sdRound(f * cell * 0.5, hs * cell * 0.5, 0.05 * cell.x) / uPx);
         // Still leaves: above the new one, below the old one until the flap lands.

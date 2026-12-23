@@ -25,6 +25,7 @@ class BootReceiver : BroadcastReceiver() {
                 // init() already reconciles when this broadcast is what started the process; once more is cheap.
                 AlarmRepository.init(context)
                 AlarmRepository.onSystemEvent()
+                JsonFile.settle()
             }
         }
     }
